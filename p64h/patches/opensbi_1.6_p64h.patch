@@ -1,0 +1,2773 @@
+diff --git a/include/sbi/sbi_cache.h b/include/sbi/sbi_cache.h
+new file mode 100644
+index 0000000..72b831a
+--- /dev/null
++++ b/include/sbi/sbi_cache.h
+@@ -0,0 +1,53 @@
++#ifndef __SBI_CACHE_H__
++#define __SBI_CACHE_H__
++
++#include <sbi/sbi_types.h>
++
++#define SBI_CACHE_FLUSH		0
++#define SBI_CACHE_INVAL		1
++#define SBI_CACHE_CLEAN		2
++
++#define SBI_CACHE_LAST_LEVEL	0
++
++struct sbi_cache_device {
++	/** Name of the cache **/
++	char name[32];
++	/** Level of cache **/
++	int level;
++	/** Who owns the cache **/
++	u64 cpus;
++	/** base address of the device **/
++	void *addr;
++	/** private data **/
++	void *priv;
++	/** cache flush operation **/
++	int (*cache_flush)(struct sbi_cache_device *dev,
++			   physical_addr_t addr, size_t size);
++	/** cache invalidate operation **/
++	int (*cache_inval)(struct sbi_cache_device *dev,
++			   physical_addr_t addr, size_t size);
++	/** cache clean operation **/
++	int (*cache_clean)(struct sbi_cache_device *dev,
++			   physical_addr_t addr, size_t size);
++	/** flush entire cache **/
++	int (*cache_flush_all)(struct sbi_cache_device *dev);
++	/** clean entire cache **/
++	int (*cache_clean_all)(struct sbi_cache_device *dev);
++	/** invalidate entire cache **/
++	int (*cache_inval_all)(struct sbi_cache_device *dev);
++	/** Next level cache **/
++	struct sbi_cache_device *next;
++};
++
++int sbi_cache_flush(physical_addr_t addr, size_t size, int level);
++int sbi_cache_clean(physical_addr_t addr, size_t size, int level);
++int sbi_cache_inval(physical_addr_t addr, size_t size, int level);
++int sbi_cache_flush_all(int level);
++int sbi_cache_clean_all(int level);
++int sbi_cache_inval_all(int level);
++int sbi_cache_flush_all_cpu_private(void);
++int sbi_cache_clean_all_cpu_private(void);
++int sbi_cache_inval_all_cpu_private(void);
++struct sbi_cache_device * sbi_cache_get_device_by_name(char *name);
++void sbi_cache_set_device_per_hart(struct sbi_cache_device *dev, int hartid);
++#endif
+diff --git a/include/sbi_utils/ipc/fdt_ipc.h b/include/sbi_utils/ipc/fdt_ipc.h
+new file mode 100644
+index 0000000..a98b59a
+--- /dev/null
++++ b/include/sbi_utils/ipc/fdt_ipc.h
+@@ -0,0 +1,51 @@
++/* (c) 2023 Microchip Technology Inc. */
++/* SPDX-License-Identifier: MIT */
++
++/**
++ * Common header for FDT IPC based driver.
++ */
++
++#ifndef __FDT_IPC_H__
++#define __FDT_IPC_H__
++
++#include <sbi/sbi_types.h>
++#include <sbi/sbi_list.h>
++
++/**
++ * struct fdt_ipc - IPC driver structure.
++ * @match_table: Pointer to Device Tree match table.
++ * @init: IPC driver initialization function pointer.
++ */
++struct fdt_ipc {
++	const struct fdt_match *match_table;
++	int (*init)(const void *fdt, int nodeoff, const struct fdt_match *match);
++};
++
++#ifdef CONFIG_FDT_IPC
++
++/**
++ * fdt_ipc_init() - Initialize IPC drivers based on the Device Tree.
++ */
++void fdt_ipc_init(void);
++
++/**
++ * fdt_ipc_driver_init() - Initialize an FDT IPC driver based on the Device Tree.
++ * @fdt: Pointer to the Device Tree blob.
++ * @drv: Pointer to the FDT IPC driver common structure.
++ *
++ * Return: SBI_SUCCESS if the driver is initialized successfully, an error code otherwise.
++ */
++int fdt_ipc_driver_init(const void *fdt, struct fdt_ipc *drv);
++
++#else
++
++static inline void fdt_ipc_init(void) { }
++
++static inline int fdt_ipc_driver_init(const void *fdt, struct fdt_ipc *drv)
++{
++	return 0;
++}
++
++#endif
++
++#endif
+\ No newline at end of file
+diff --git a/include/sbi_utils/ipc/fdt_ipc_microchip_p64h.h b/include/sbi_utils/ipc/fdt_ipc_microchip_p64h.h
+new file mode 100644
+index 0000000..4b619a3
+--- /dev/null
++++ b/include/sbi_utils/ipc/fdt_ipc_microchip_p64h.h
+@@ -0,0 +1,71 @@
++/* (c) 2023 Microchip Technology Inc. */
++/* SPDX-License-Identifier: MIT */
++
++/**
++ * Defines FDT based IPC Microchip Helios driver header
++ */
++
++#ifndef __FDT_IPC_P64H_H__
++#define __FDT_IPC_P64H_H__
++
++#include <sbi/sbi_types.h>
++#include <sbi/sbi_console.h>
++#include <sbi/sbi_error.h>
++
++/**
++ * struct microchip_p64h_ipc_fdt - Microchip Helios FDT based IPC device structure.
++ * @id: Unique identifier for the IPC device
++ * @dev: Pointer to the IPC device structure
++ * @node: Node in the SBI list
++ */
++struct microchip_p64h_ipc_fdt {
++	unsigned long id;
++	struct p64h_ipc_dev *dev;
++	struct sbi_dlist node;
++};
++
++#ifdef CONFIG_FDT_IPC_MICROCHIP_P64H
++
++/**
++ * fdt_ipc_microchip_p64h_init() - Initialize IPC Helios devices from the device tree blob.
++ * @fdt: Pointer to the device tree blob.
++ * @nodeoff: Offset to the starting node in the device tree.
++ * @match: Pointer to the device tree match structure for filtering nodes.
++ *
++ * This function initializes IPC Helios devices based on device tree information.
++ * It allocates memory for hardware description, device, and IPC structures, and adds
++ * them to microchip p64h ipc device list.
++ *
++ * Return: 0 on success, SBI_ENOMEM if memory allocation fails,
++ *         SBI_ENODEV if no matching nodes are found.
++ */
++int fdt_ipc_microchip_p64h_init(const void *fdt, int nodeoff, const struct fdt_match *match);
++
++/**
++ * fdt_ipc_microchip_p64h_dev_get() - Get device with the specified id.
++ * @id: The id of the device to search for.
++ * @dev: Pointer to the found device, or NULL if not found.
++ */
++void fdt_ipc_microchip_p64h_dev_get(unsigned long id, const struct p64h_ipc_dev** dev);
++
++/**
++ * fdt_ipc_microchip_p64h_num_devices_get() - Get the number of devices.
++ *
++ * Return: The number of devices.
++ */
++int fdt_ipc_microchip_p64h_num_devices_get(void);
++
++#else
++
++static inline int fdt_ipc_microchip_p64h_init(const void *fdt, int nodeoff, const struct fdt_match *match)
++{
++	return 0;
++}
++
++static inline void fdt_ipc_microchip_p64h_dev_get(unsigned long id, const struct p64h_ipc_dev** dev) { }
++
++static inline int fdt_ipc_microchip_p64h_num_devices_get(void) { }
++
++#endif
++
++#endif
+diff --git a/lib/sbi/objects.mk b/lib/sbi/objects.mk
+index 9cb2842..2123412 100644
+--- a/lib/sbi/objects.mk
++++ b/lib/sbi/objects.mk
+@@ -99,3 +99,4 @@ libsbi-objs-y += sbi_trap_v_ldst.o
+ libsbi-objs-y += sbi_unpriv.o
+ libsbi-objs-y += sbi_expected_trap.o
+ libsbi-objs-y += sbi_cppc.o
++libsbi-objs-y += sbi_cache.o
+diff --git a/lib/sbi/sbi_cache.c b/lib/sbi/sbi_cache.c
+new file mode 100644
+index 0000000..977566d
+--- /dev/null
++++ b/lib/sbi/sbi_cache.c
+@@ -0,0 +1,221 @@
++#include <libfdt.h>
++#include <sbi/sbi_bitops.h>
++#include <sbi/sbi_cache.h>
++#include <sbi/sbi_hartmask.h>
++#include <sbi/sbi_console.h>
++#include <sbi/riscv_asm.h>
++#include <sbi/sbi_error.h>
++
++struct sbi_cache_device *cache_list[SBI_HARTMASK_MAX_BITS];
++
++int sbi_cache_flush(physical_addr_t addr, size_t size, int level)
++{
++	struct sbi_cache_device *cur = cache_list[current_hartid()];
++	int ret = 0;
++
++	while (cur && cur->next != NULL) {
++		if (level && cur->level == level)
++			break;
++		cur = cur->next;
++	}
++
++	if (cur && cur->cache_flush)
++		ret = cur->cache_flush(cur, addr, size);
++	else
++		ret = SBI_ENODEV;
++
++	return ret;
++}
++
++int sbi_cache_clean(physical_addr_t addr, size_t size, int level)
++{
++	struct sbi_cache_device *cur = cache_list[current_hartid()];
++	int ret = 0;
++
++	while (cur && cur->next != NULL) {
++		if (level && cur->level == level)
++			break;
++		cur = cur->next;
++	}
++
++	if (cur && cur->cache_clean)
++		ret = cur->cache_clean(cur, addr, size);
++	else
++		ret = SBI_ENODEV;
++
++	return ret;
++}
++
++int sbi_cache_inval(physical_addr_t addr, size_t size, int level)
++{
++	struct sbi_cache_device *cur = cache_list[current_hartid()];
++	int ret = 0;
++
++	while (cur && cur->next != NULL) {
++		if (level && cur->level == level)
++			break;
++		cur = cur->next;
++	}
++	if (cur && cur->cache_inval)
++		ret = cur->cache_inval(cur, addr, size);
++	else
++		ret = SBI_ENODEV;
++
++	return ret;
++}
++
++int sbi_cache_flush_all(int level)
++{
++	struct sbi_cache_device *cur = cache_list[current_hartid()];
++	int ret = 0;
++
++	while (cur && cur->next != NULL) {
++		if (level && cur->level == level)
++			break;
++		cur = cur->next;
++	}
++	if (cur && cur->cache_flush_all)
++		ret = cur->cache_flush_all(cur);
++	else
++		ret = SBI_ENODEV;
++
++	return ret;
++}
++
++int sbi_cache_clean_all(int level)
++{
++	struct sbi_cache_device *cur = cache_list[current_hartid()];
++	int ret = 0;
++
++	while (cur && cur->next != NULL) {
++		if (level && cur->level == level)
++			break;
++		cur = cur->next;
++	}
++	if (cur && cur->cache_clean_all)
++		ret = cur->cache_clean_all(cur);
++	else
++		ret = SBI_ENODEV;
++
++	return ret;
++}
++
++int sbi_cache_inval_all(int level)
++{
++	struct sbi_cache_device *cur = cache_list[current_hartid()];
++	int ret = 0;
++
++	while (cur && cur->next != NULL) {
++		if (level && cur->level == level)
++			break;
++		cur = cur->next;
++	}
++	if (cur && cur->cache_inval_all)
++		ret = cur->cache_inval_all(cur);
++	else
++		ret = SBI_ENODEV;
++
++	return ret;
++}
++
++int sbi_cache_flush_all_cpu_private(void)
++{
++	struct sbi_cache_device *cur = cache_list[current_hartid()];
++	u64 mask = BIT(current_hartid());
++	int ret = 0;
++
++	if (!cur || cur->cpus != mask)
++		return SBI_ENODEV;
++
++	while (cur && cur->next != NULL) {
++		if (cur->next->cpus != mask)
++			break;
++		cur = cur->next;
++	}
++
++	if (cur->cache_flush_all)
++		ret = cur->cache_flush_all(cur);
++	else
++		ret = SBI_ENODEV;
++
++	return ret;
++}
++
++int sbi_cache_clean_all_cpu_private(void)
++{
++	struct sbi_cache_device *cur = cache_list[current_hartid()];
++	u64 mask = BIT(current_hartid());
++	int ret = 0;
++
++	if (!cur || cur->cpus != mask)
++		return SBI_ENODEV;
++
++	while (cur && cur->next != NULL) {
++		if (cur->next->cpus != mask)
++			break;
++		cur = cur->next;
++	}
++
++	if (cur->cache_clean_all)
++		ret = cur->cache_clean_all(cur);
++	else
++		ret = SBI_ENODEV;
++
++	return ret;
++}
++
++int sbi_cache_inval_all_cpu_private(void)
++{
++	struct sbi_cache_device *cur = cache_list[current_hartid()];
++	u64 mask = BIT(current_hartid());
++	int ret = 0;
++
++	if (!cur || cur->cpus != mask)
++		return SBI_ENODEV;
++
++	while (cur && cur->next != NULL) {
++		if (cur->next->cpus != mask)
++			break;
++		cur = cur->next;
++	}
++
++	if (cur->cache_inval_all)
++		ret = cur->cache_inval_all(cur);
++	else
++		ret = SBI_ENODEV;
++
++	return ret;
++}
++
++struct sbi_cache_device *sbi_cache_get_device_by_name(char *name)
++{
++	struct sbi_cache_device *cur = cache_list[current_hartid()];
++
++	if (!name)
++		return NULL;
++
++	while (cur != NULL) {
++		if (!strcmp(cur->name, name))
++			return cur;
++
++		cur = cur->next;
++	}
++
++	return NULL;
++}
++
++void sbi_cache_set_device_per_hart(struct sbi_cache_device *dev, int hartid)
++{
++	struct sbi_cache_device *cur = cache_list[hartid];
++
++	if (!dev)
++		return;
++
++	if (!cur)
++		cache_list[hartid] = dev;
++	else {
++		while (cur->next != NULL)
++			cur = cur->next;
++		cur->next = dev;
++	}
++}
+diff --git a/lib/utils/Kconfig b/lib/utils/Kconfig
+index 901ba56..30ae5a7 100644
+--- a/lib/utils/Kconfig
++++ b/lib/utils/Kconfig
+@@ -34,4 +34,6 @@ source "$(OPENSBI_SRC_DIR)/lib/utils/timer/Kconfig"
+ 
+ source "$(OPENSBI_SRC_DIR)/lib/utils/mpxy/Kconfig"
+ 
++source "$(OPENSBI_SRC_DIR)/lib/utils/ipc/Kconfig"
++
+ endmenu
+diff --git a/lib/utils/ipc/Kconfig b/lib/utils/ipc/Kconfig
+new file mode 100644
+index 0000000..fa51121
+--- /dev/null
++++ b/lib/utils/ipc/Kconfig
+@@ -0,0 +1,18 @@
++# SPDX-License-Identifier: BSD-2-Clause
++
++menu "IPC Support"
++
++config FDT_IPC
++	bool "FDT based IPC (Inter-Processor Communication) drivers"
++	depends on FDT
++	default n
++
++config FDT_IPC_MICROCHIP_P64H
++	bool "Microchip Helios IPC driver"
++	depends on FDT_IPC
++	depends on P64H_ECALL_IPC
++	default n
++	help
++		Enable this option to include support to Microchip P64H IPC driver
++
++endmenu
+diff --git a/lib/utils/ipc/fdt_ipc.c b/lib/utils/ipc/fdt_ipc.c
+new file mode 100644
+index 0000000..91725da
+--- /dev/null
++++ b/lib/utils/ipc/fdt_ipc.c
+@@ -0,0 +1,63 @@
++/* (c) 2023 Microchip Technology Inc. */
++/* SPDX-License-Identifier: MIT */
++
++/**
++ * Common code for FDT IPC based driver.
++ */
++
++#include <libfdt.h>
++#include <sbi/sbi_error.h>
++#include <sbi/sbi_console.h>
++#include <sbi_utils/fdt/fdt_helper.h>
++#include <sbi_utils/ipc/fdt_ipc.h>
++
++/* List of FDT IPC drivers generated at compile time */
++extern struct fdt_ipc *fdt_ipc_drivers[];
++extern unsigned long fdt_ipc_drivers_size;
++
++int fdt_ipc_driver_init(const void *fdt, struct fdt_ipc *drv)
++{
++	int noff, rc = SBI_ENODEV;
++	const struct fdt_match *match;
++
++	/* Find node offset */
++	for (u32 i = 0; ; i++) {
++		if (drv->match_table[i].compatible == NULL) {
++			noff = SBI_ENODEV;
++			break;
++		}
++		noff = fdt_node_offset_by_compatible(fdt, -1, drv->match_table[i].compatible);
++		if (noff >= 0)
++			break;
++	}
++
++	if (noff < 0)
++		return noff;
++
++	match = fdt_match_node(fdt, noff, drv->match_table);
++
++	if (match && drv->init) {
++		rc = drv->init(fdt, noff, match);
++		if (rc && rc != SBI_ENODEV)
++		{
++			sbi_printf("%s: %s init failed, %d\n",
++				__func__, match->compatible, rc);
++		}
++
++	}
++
++	return rc;
++}
++
++void fdt_ipc_init(void)
++{
++	int pos;
++	const void *fdt = fdt_get_address();
++
++	for (pos = 0; fdt_ipc_drivers[pos]; pos++)
++	{
++		fdt_ipc_driver_init(fdt, fdt_ipc_drivers[pos]);
++	}
++
++	return;
++}
+\ No newline at end of file
+diff --git a/lib/utils/ipc/fdt_ipc_drivers.carray b/lib/utils/ipc/fdt_ipc_drivers.carray
+new file mode 100644
+index 0000000..7d8d60c
+--- /dev/null
++++ b/lib/utils/ipc/fdt_ipc_drivers.carray
+@@ -0,0 +1,3 @@
++HEADER: sbi_utils/ipc/fdt_ipc.h
++TYPE: struct fdt_ipc
++NAME: fdt_ipc_drivers
+diff --git a/lib/utils/ipc/fdt_ipc_microchip_p64h.c b/lib/utils/ipc/fdt_ipc_microchip_p64h.c
+new file mode 100644
+index 0000000..157b025
+--- /dev/null
++++ b/lib/utils/ipc/fdt_ipc_microchip_p64h.c
+@@ -0,0 +1,161 @@
++/* (c) 2023 Microchip Technology Inc. */
++/* SPDX-License-Identifier: MIT */
++
++/**
++ * Defines FDT based IPC Microchip Helios driver
++ */
++
++#include <libfdt.h>
++#include <sbi/sbi_error.h>
++#include <sbi/sbi_heap.h>
++#include <sbi/sbi_string.h>
++#include <sbi/sbi_list.h>
++#include <sbi_utils/fdt/fdt_helper.h>
++#include <sbi_utils/ipc/fdt_ipc.h>
++#include "microchip/p64h_ipc.h"
++#include <sbi_utils/ipc/fdt_ipc_microchip_p64h.h>
++
++/* Create a list to hold Microchip Helios IPC devices */
++static SBI_LIST_HEAD(ipc_microchip_p64h_dev_list);
++
++/* Number of IPC devices in the list */
++static int num_devices = 0;
++
++/**
++ * to_microchip_p64h_ipc_fdt() - Convert a list node pointer to a microchip_p64h_ipc_fdt structure pointer.
++ * @node: Pointer to the sbi_dlist node embedded within a microchip_p64h_ipc_fdt structure.
++ *
++ * Return: Pointer to the microchip_p64h_ipc_fdt structure containing the given node.
++ */
++static inline struct microchip_p64h_ipc_fdt *to_microchip_p64h_ipc_fdt(struct sbi_dlist *node)
++{
++    return container_of(node, struct microchip_p64h_ipc_fdt, node);
++}
++
++/**
++ * fdt_ipc_microchip_p64h_add() - Add device to the list.
++ * @ipc: Pointer to the microchip_p64h_ipc_fdt structure representing the device to be added.
++ *
++ * Return: 0 on success, SBI_EINVAL if the input pointer is NULL, SBI_EALREADY if the device is already in the list.
++ */
++static int fdt_ipc_microchip_p64h_add(struct microchip_p64h_ipc_fdt *ipc)
++{
++    const struct p64h_ipc_dev* dev = NULL;
++
++    fdt_ipc_microchip_p64h_dev_get(ipc->id, &dev);
++
++    if (dev != NULL)
++    {
++        return SBI_EALREADY;
++    }
++
++    sbi_list_add(&ipc->node, &(ipc_microchip_p64h_dev_list));
++
++    num_devices++;
++
++    return 0;
++
++}
++
++void fdt_ipc_microchip_p64h_dev_get(uint64_t id, const struct p64h_ipc_dev** dev)
++{
++    struct sbi_dlist *pos;
++    *dev = NULL;
++
++    sbi_list_for_each(pos, &(ipc_microchip_p64h_dev_list)) {
++        struct microchip_p64h_ipc_fdt *ipc = to_microchip_p64h_ipc_fdt(pos);
++
++        if (ipc->id == id)
++        {
++            *dev = ipc->dev;
++        }
++    }
++}
++
++int fdt_ipc_microchip_p64h_num_devices_get(void)
++{
++    return num_devices;
++}
++
++int fdt_ipc_microchip_p64h_init(const void *fdt, int nodeoff, const struct fdt_match *match)
++{
++    struct p64h_ipc_hwdesc *hwdesc = NULL;
++    struct p64h_ipc_dev *dev = NULL;
++    struct microchip_p64h_ipc_fdt *ipc = NULL;
++    const fdt32_t *val = NULL;
++    uint64_t addr, size;
++    int rc = SBI_ENODEV;
++    int len = 0;
++
++    // Find all matching IPC nodes, init device data structures and append it to the list.
++    while (nodeoff >= 0)
++    {
++        // Allocate memory for IPC p64h device hardware descriptor.
++        void *ipc_dev_alloc = sbi_zalloc(sizeof(struct p64h_ipc_hwdesc) +
++                                         sizeof(struct p64h_ipc_dev) +
++                                         sizeof(struct microchip_p64h_ipc_fdt));
++
++        if (NULL == ipc_dev_alloc)
++        {
++            return SBI_ENOMEM;
++        }
++
++        ipc = (struct microchip_p64h_ipc_fdt *)(ipc_dev_alloc);
++        dev = (struct p64h_ipc_dev *)((char *)ipc + sizeof(struct microchip_p64h_ipc_fdt));
++        hwdesc = (struct p64h_ipc_hwdesc *)((char *)dev + sizeof(struct p64h_ipc_dev));
++
++        ipc->dev = dev;
++        dev->hwdesc = hwdesc;
++
++        // Parse 'reg'
++        rc = fdt_get_node_addr_size(fdt, nodeoff, 0, &addr, &size);
++        if (rc)
++        {
++            rc = SBI_ENODEV;
++            goto fail_free_data;
++        }
++
++        hwdesc->base_address = (void *)addr;
++        hwdesc->size = size;
++
++        // Parse 'chan-id'
++        val = fdt_getprop(fdt, nodeoff, "chan-id", &len);
++        if (len > 0 && val)
++        {
++            hwdesc->chan_id = (uint8_t)fdt32_to_cpu(*val);
++            /* Set IPC device unique id */
++            ipc->id = (int)fdt32_to_cpu(*val);
++        }
++
++        // Add to the list of devices.
++        rc = fdt_ipc_microchip_p64h_add(ipc);
++        if (rc && rc != SBI_EALREADY)
++        {
++            goto fail_free_data;
++        }
++
++            if (match->compatible == NULL) {
++                return SBI_ENODEV;
++            }
++            nodeoff = fdt_node_offset_by_compatible(fdt, nodeoff, match->compatible);
++    }
++
++    return 0;
++
++fail_free_data:
++    sbi_free(ipc);
++    return rc;
++
++}
++
++/* Device Tree match table for the Microchip Helios IPC driver. */
++static const struct fdt_match fdt_ipc_microchip_p64h_match[] = {
++    { .compatible = "microchip,p64h-ipc" },
++    { },
++};
++
++/* IPC driver structure for the Microchip Helios IPC driver. */
++struct fdt_ipc fdt_ipc_microchip_p64h = {
++    .match_table = fdt_ipc_microchip_p64h_match,
++    .init = fdt_ipc_microchip_p64h_init,
++};
+diff --git a/lib/utils/ipc/microchip/p64h_ipc.c b/lib/utils/ipc/microchip/p64h_ipc.c
+new file mode 100644
+index 0000000..e591ccc
+--- /dev/null
++++ b/lib/utils/ipc/microchip/p64h_ipc.c
+@@ -0,0 +1,293 @@
++// (c) 2023 Microchip Technology Inc.
++// SPDX-License-Identifier: MIT
++
++/**
++ * @file
++ * @brief
++ * Defines a set of common functions for the IPC block.
++ */
++#include "p64h_ipc.h"
++#include "p64h_ipc0_regs.h"
++#include "p64h_utils.h"
++
++/**
++ * @brief DUMP the specifics of the channel.
++ *
++ * @param[in] dev - Pointer to IPC device instance
++ */
++void p64h_ipc_channel_dump (const struct p64h_ipc_dev* dev)
++{
++#if !defined(P64H_IPC_FOR_OPENSBI)
++
++    printf (">> Channel dump: BASE=%lX\n", (uint64_t)(dev->hwdesc->base_address));
++    printf ("IPC.config=0x%x, status=0x%x, intr=0x%x, intr_en=0x%x\r\n", reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_CFG (0)),
++            reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_STAT (0)),
++            reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_INTR_I (0)),
++            reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_INTR_IE (0)));
++    printf ("IPC.ctrl=0x%x, msg_size=0x%x\r\n", reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_CONTROL (0)),
++            reg_read32l (dev->hwdesc->base_address + IPC0_REG_MSG_SIZE (0)));
++#else
++    sbi_printf (">> Channel dump: BASE=%lX\n", (uint64_t)(dev->hwdesc->base_address));
++    sbi_printf ("IPC.config=0x%x, status=0x%x, intr=0x%x, intr_en=0x%x\r\n", reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_CFG (0)),
++                reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_STAT (0)),
++                reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_INTR_I (0)),
++                reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_INTR_IE (0)));
++    sbi_printf ("IPC.ctrl=0x%x, msg_size=0x%x\r\n", reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_CONTROL (0)),
++                reg_read32l (dev->hwdesc->base_address + IPC0_REG_MSG_SIZE (0)));
++#endif
++} // p64h_ipc_channel_dump
++
++/**
++ * @brief Enable/disable channel
++ *
++ * @param[in] dev - Pointer to IPC device instance
++ * @param[in] enable - non-0 - enable channel, 0 - disable channel
++ */
++void p64h_ipc_channel_enable (const struct p64h_ipc_dev* dev, int enable)
++{
++    uint32_t mask = enable ? IPC0_REG_CHANNEL_CFG_BIT_CH_TX_EN_Msk | IPC0_REG_CHANNEL_CFG_BIT_CH_RX_EN_Msk : 0;
++    reg_write32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_CFG (0), mask);
++}
++
++/**
++ * @brief Enable/disable IPC channel interrupts
++ *
++ * @param[in] dev - Pointer to IPC device instance
++ * @param[in] enable - non-0 - enable interrupts, 0 - disable interrupts
++ */
++void p64h_ipc_interrupt_enable (const struct p64h_ipc_dev* dev, int enable)
++{
++    uint32_t mask = enable ? IPC0_REG_CHANNEL_INTR_IE_BIT_MESSAGE_PRESENT_E_Msk | IPC0_REG_CHANNEL_INTR_IE_BIT_MESSAGE_CLEARED_E_Msk : 0;
++    reg_write32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_INTR_IE (0), mask);
++} // p64h_ipc_interrupt_enable
++
++/**
++ * @brief Send message to IPC channel peer
++ *
++ * @param[in] dev - Pointer to IPC device instance
++ * @param[in] msg - Message to be sent
++ * @param[in] msg_size - Size of message in bytes
++ */
++void p64h_ipc_msg_send (const struct p64h_ipc_dev* dev, const uint8_t* msg, int msg_size)
++{
++    const struct p64h_ipc_hwdesc* desc = dev->hwdesc;
++    volatile uint32_t ctrl_val;
++    for (uint32_t i = 0; i <= (msg_size - 1) / sizeof (uint32_t); i++) {
++        uint32_t val32 = *(uint32_t*)(&msg[i * sizeof (uint32_t)]); // unaligned
++        reg_write32l (desc->base_address + IPC0_REG_MSG_IN (0, i), val32);
++    }
++    reg_write32l (desc->base_address + IPC0_REG_MSG_SIZE (0), msg_size << 16);
++    ctrl_val = reg_read32l (desc->base_address + IPC0_REG_CHANNEL_CONTROL (0));
++    reg_write32l (desc->base_address + IPC0_REG_CHANNEL_CONTROL (0), ctrl_val | IPC0_REG_CHANNEL_CONTROL_BIT_REMOTE_MSG_PRESENT_Msk);
++} // p64h_ipc_msg_send
++
++/**
++ * @brief Clear message from IPC channel peer
++ *
++ * @param[in] dev - Pointer to IPC device instance
++ *    If interrupts are enabled should generate a
++ *    message consumed interrupt to the sender.
++ */
++void p64h_ipc_msg_clear (const struct p64h_ipc_dev* dev)
++{
++    const struct p64h_ipc_hwdesc* desc = dev->hwdesc;
++    uint32_t rcv_size = p64h_ipc_msg_size_get (dev);
++
++    if (0 == rcv_size) return;
++
++    reg_write32l (desc->base_address + IPC0_REG_MSG_SIZE (0), 0);
++    reg_write32l (desc->base_address + IPC0_REG_CHANNEL_CONTROL (0), IPC0_REG_CHANNEL_CONTROL_BIT_REMOTE_MSG_CLEARED_Msk);
++} // p64h_ipc_msg_clear
++
++/**
++ * @brief Acknowledge maessage clear on a channel
++ *
++ * @param[in] dev - Pointer to IPC device instance
++ */
++void p64h_ipc_clear_ack (const struct p64h_ipc_dev* dev)
++{
++    uint32_t value = IPC0_REG_CHANNEL_CONTROL_BIT_MSG_CLEARED_ACK_Msk;
++    reg_write32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_CONTROL (0), value);
++} // p64h_ipc_clear_ack
++
++/**
++ * @brief Returns a received message, if one exists, upto msg_size
++ *
++ * @param[in] dev - Pointer to IPC device instance where a message is expected
++ * @param[in] msg - Buffer to hold received data.
++ * @param[in] msg_size - Size of the message
++ *
++ * @return
++ *  0 when message was found, 1 when no message, and -1 when error occurs.
++ */
++int p64h_ipc_msg_get (const struct p64h_ipc_dev* dev, uint8_t* msg, uint32_t msg_size)
++{
++    uint32_t rcv_size = p64h_ipc_msg_size_get (dev);
++
++    if (0 == rcv_size) return 1;
++
++    if (msg_size == 0) {
++        return -1;
++    } else if (msg_size > rcv_size) {
++        msg_size = rcv_size;
++    }
++
++    uint32_t* tmp = (uint32_t*)msg;
++    volatile uint32_t val32;
++
++    for (uint32_t i = 0; i <= (msg_size - 1) / sizeof (uint32_t); i++) {
++        val32 = reg_read32l (dev->hwdesc->base_address + IPC0_REG_MSG_OUT (0, i));
++        *tmp++ = val32; // Make sure msg is 32-bit aligned !!!
++    }
++
++    return 0;
++} // p64h_ipc_msg_get
++
++/**
++ * @brief Returns the MESSAGE out buffer, that is the upper 16 bits.
++ * Technically this should be the message IN and for now it is the message
++ * out.
++ *
++ * @param[in] dev - Pointer to IPC device instance
++ *
++ * @return Received message size in the lower 16 bits.
++ */
++uint32_t p64h_ipc_msg_size_get (const struct p64h_ipc_dev* dev)
++{
++    volatile uint32_t rcv_size;
++    rcv_size = reg_read32l (dev->hwdesc->base_address + IPC0_REG_MSG_SIZE (0));
++
++    /*
++     * Ensure that the size is in the lower 16 bits that is returned.
++     * The lower 16 bits is related to the current message. The upper 16
++     * bits is a reflection of the message sent and does not apply here.
++     */
++    return rcv_size & 0xffff;
++} // p64h_ipc_msg_size_get
++
++/**
++ * @brief
++ *  Read the MP bit to know whether a new request has been received
++ *
++ * @param[in] dev - Pointer to IPC device instance
++ *
++ * @return
++ *  Value of the MP bit. !=0 if message is present, ==0 otherwise.
++ */
++int p64h_ipc_mp_check (const struct p64h_ipc_dev* dev)
++{
++    volatile uint32_t intr_i_val;
++    intr_i_val = reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_INTR_I (0));
++
++    return (intr_i_val & IPC0_REG_CHANNEL_INTR_I_BIT_MESSAGE_PRESENT_I_Msk);
++} // p64h_ipc_mp_check
++
++/**
++ * @brief
++ *  Read the MC bit to know a whether a message has been cleared
++ *
++ * @param[in] dev - Pointer to IPC device instance
++ *
++ * @return
++ *  Value of the MC bit. !=0 if message has been cleared, ==0 otherwise.
++ */
++int p64h_ipc_mc_check (const struct p64h_ipc_dev* dev)
++{
++    volatile uint32_t intr_i_val;
++    intr_i_val = reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_INTR_I (0));
++
++    return (intr_i_val & IPC0_REG_CHANNEL_INTR_I_BIT_MESSAGE_CLEARED_I_Msk);
++} // p64h_ipc_mc_check
++
++/**
++ * @brief
++ *  Check whether the channel is idle or not
++ *
++ * @param[in] dev - Pointer to IPC device instance
++ *
++ * @return
++ *  1 if channel is idle, 0 otherwise.
++ */
++int p64h_ipc_idle_check (const struct p64h_ipc_dev* dev)
++{
++    volatile uint32_t status_val = reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_STAT (0));
++    return ((status_val & (IPC0_REG_CHANNEL_STAT_BIT_TX_CH_STATE_Msk | IPC0_REG_CHANNEL_STAT_BIT_RX_CH_STATE_Msk)) == 0);
++} // p64h_ipc_idle_check
++
++/**
++ * @brief
++ *  Check whether the far end/remote is enabled
++ *
++ * @param[in] dev - Pointer to IPC device instance
++ *
++ * @return
++ *  1 if remote is enabled, 0 otherwise.
++ */
++int p64h_ipc_remote_enabled (const struct p64h_ipc_dev* dev)
++{
++    volatile uint32_t status_val = reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_STAT (0));
++    return ((status_val & (IPC0_REG_CHANNEL_STAT_BIT_REMOTE_TX_CH_EN_Msk | IPC0_REG_CHANNEL_STAT_BIT_REMOTE_RX_CH_EN_Msk))
++            == (IPC0_REG_CHANNEL_STAT_BIT_REMOTE_TX_CH_EN_Msk | IPC0_REG_CHANNEL_STAT_BIT_REMOTE_RX_CH_EN_Msk));
++}
++
++/**
++ * @brief Reads the status of the channel
++ *
++ * @param[in] dev - Pointer to IPC device instance
++ *
++ * @return Value of the channel status register.
++ */
++uint32_t p64h_ipc_status_get (const struct p64h_ipc_dev* dev)
++{
++    volatile uint32_t status_val;
++    status_val = reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_STAT (0));
++
++    return status_val;
++} // p64h_ipc_status_get
++
++/**
++ * @brief Reads pending interrupts on the channel
++ *
++ * @param[in] dev - Pointer to IPC device instance
++ *
++ * @return Value of the channel INTR_I register.
++ */
++uint32_t p64h_ipc_intr_i_get (const struct p64h_ipc_dev* dev)
++{
++    volatile uint32_t intr_i_val;
++    intr_i_val = reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_INTR_I (0));
++
++    return intr_i_val;
++} // p64h_ipc_intr_i_get
++
++/**
++ * @brief Reads and immediately clears pending interrupts on the channel
++ *        by writing ones to the set bits.
++ *
++ * @param[in] dev - Pointer to IPC device instance
++ *
++ * @return Value of the channel INTR_I register.
++ */
++uint32_t p64h_ipc_intr_i_get_clear (const struct p64h_ipc_dev* dev)
++{
++    volatile uint32_t intr_i_val;
++    intr_i_val = reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_INTR_I (0));
++    reg_write32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_INTR_I (0), intr_i_val);
++
++    return intr_i_val;
++} // p64h_ipc_intr_i_get_clear
++
++/**
++ * @brief Reads enabled interrupts on the channel
++ *
++ * @param[in] dev - Pointer to IPC device instance
++ *
++ * @return Value of the channel INTR_IE register.
++ */
++uint32_t p64h_ipc_intr_ie_get (const struct p64h_ipc_dev* dev)
++{
++    volatile uint32_t intr_ie_val;
++    intr_ie_val = reg_read32l (dev->hwdesc->base_address + IPC0_REG_CHANNEL_INTR_IE (0));
++
++    return intr_ie_val;
++} // p64h_ipc_intr_ie_get
+diff --git a/lib/utils/ipc/microchip/p64h_ipc.h b/lib/utils/ipc/microchip/p64h_ipc.h
+new file mode 100644
+index 0000000..c04caf3
+--- /dev/null
++++ b/lib/utils/ipc/microchip/p64h_ipc.h
+@@ -0,0 +1,73 @@
++/* (c) 2022 Microchip Technology Inc. */
++/* SPDX-License-Identifier: MIT */
++
++/**
++ * @file
++ * @brief
++ * Defines a set of common enumeration and definitions for IPC block.
++ */
++
++/// @brief This IPC implementation follows Ch32_G6_IPC_SACspec-1
++#ifndef P64H__METAL__IPC_H
++#define P64H__METAL__IPC_H
++
++#include <stdint.h>
++#include <stddef.h>
++#include "p64h_utils.h"
++
++/// @brief Number of IPC instances
++#define P64H_IPC_INST_NUM 2u
++
++/// @brief Number of IPC channels
++#define P64H_IPC_CHANNELS 32u
++
++/// @brief IPC channel stride size
++#define P64H_IPC_STRIDE_SIZE 0x1000u
++
++/* Public Enums, Struct and Classes Definitions --------------------------------------------- */
++/**
++ * @brief IPC subsystem description
++ */
++struct p64h_ipc_hwdesc {
++    void* base_address;     /**< Physical base address */
++    size_t size;            /**< Physical size */
++    uint8_t chan_id;        /**< IPC channel index*/
++    p64h_irq_t* irq_chs[1]; /**< Optional IRQ channel */
++};
++
++/**
++ * @brief IPC subsystem device definition
++ */
++struct p64h_ipc_dev {
++
++    /** HW description address */
++    P64H_HWDESC_CONST struct p64h_ipc_hwdesc* hwdesc;
++};
++
++// Public Funtions
++void p64h_ipc_channel_dump(const struct p64h_ipc_dev* dev);
++
++void p64h_ipc_interrupt_enable(const struct p64h_ipc_dev* dev, int enable);
++
++void p64h_ipc_msg_send(const struct p64h_ipc_dev* dev, const uint8_t* msg, int msg_size);
++
++void p64h_ipc_msg_clear(const struct p64h_ipc_dev* dev);
++
++int p64h_ipc_msg_get(const struct p64h_ipc_dev* dev, uint8_t* msg, uint32_t msg_size);
++
++uint32_t p64h_ipc_msg_size_get(const struct p64h_ipc_dev* dev);
++
++int p64h_ipc_mp_check(const struct p64h_ipc_dev* dev);
++int p64h_ipc_mc_check(const struct p64h_ipc_dev* dev);
++int p64h_ipc_idle_check(const struct p64h_ipc_dev* dev);
++
++void p64h_ipc_channel_enable(const struct p64h_ipc_dev* dev, int enable);
++void p64h_ipc_clear_ack(const struct p64h_ipc_dev* dev);
++
++int p64h_ipc_remote_enabled(const struct p64h_ipc_dev* dev);
++uint32_t p64h_ipc_status_get(const struct p64h_ipc_dev* dev);
++uint32_t p64h_ipc_intr_i_get(const struct p64h_ipc_dev* dev);
++uint32_t p64h_ipc_intr_i_get_clear(const struct p64h_ipc_dev* dev);
++uint32_t p64h_ipc_intr_ie_get(const struct p64h_ipc_dev* dev);
++
++#endif
+diff --git a/lib/utils/ipc/microchip/p64h_ipc0_regs.h b/lib/utils/ipc/microchip/p64h_ipc0_regs.h
+new file mode 100644
+index 0000000..d16d89d
+--- /dev/null
++++ b/lib/utils/ipc/microchip/p64h_ipc0_regs.h
+@@ -0,0 +1,483 @@
++/*************************************************************************
++ *  (c) 2022 Microchip Technology Inc.
++ *  SPDX-License-Identifier: MIT
++ *
++ *   DESCRIPTION:
++ *     Contains all register offset and register bit definitions for the
++ *     ipc0 block
++ ************************************************************************/
++#ifndef _P64H_IPC0_REGS_H
++#define _P64H_IPC0_REGS_H
++
++
++/*-----------------------------.
++ | registers defined in groups |
++ +----------------------------*/
++
++
++/**
++ * IPC0_groupA_t
++ */
++typedef struct {
++    volatile uint32_t       r_CHANNEL_CFG;     ///< 0x00000000 + 0x1000*N(N=0:63)                 IPC0_reg_CHANNEL_CFG_t
++    volatile uint32_t const r_CHANNEL_STAT;    ///< 0x00000004 + 0x1000*N(N=0:63)                 IPC0_reg_CHANNEL_STAT_t
++    volatile uint32_t       r_CHANNEL_INTR_I;  ///< 0x00000008 + 0x1000*N(N=0:63)                 IPC0_reg_CHANNEL_INTR_I_t
++    volatile uint32_t       r_CHANNEL_INTR_IE; ///< 0x0000000c + 0x1000*N(N=0:63)                 IPC0_reg_CHANNEL_INTR_IE_t
++    volatile uint32_t const r_CHANNEL_INTR_IV; ///< 0x00000010 + 0x1000*N(N=0:63)                 IPC0_reg_CHANNEL_INTR_IV_t
++    volatile uint32_t       r_CHANNEL_CONTROL; ///< 0x00000014 + 0x1000*N(N=0:63)                 IPC0_reg_CHANNEL_CONTROL_t
++    volatile uint32_t       r_MSG_SIZE;        ///< 0x00000018 + 0x1000*N(N=0:63)                 IPC0_reg_MSG_SIZE_t
++    uint32_t                fill_1c[57];       ///< padding
++    volatile uint32_t       r_MSG_IN[16];      ///< 0x00000100 + 0x1000*M(M=0:63) + 0x4*N(N=0:15) IPC0_reg_MSG_IN_t
++    uint32_t                fill_140[48];      ///< padding
++    volatile uint32_t       r_MSG_OUT[16];     ///< 0x00000200 + 0x1000*M(M=0:63) + 0x4*N(N=0:15) IPC0_reg_MSG_OUT_t
++    uint32_t                fill_240[880]; ///< padding
++} IPC0_groupA_t;
++
++/*-----------------.
++ | block structure |
++ +----------------*/
++
++/**
++ * IPC0_t
++ */
++typedef struct {
++    IPC0_groupA_t           groupA[64];           ///<  0x00000000 .. 0x0003fffc
++                                                  ///< (0x00000000 + (N) * 0x1000) CHANNEL_CFG
++                                                  ///< (0x00000004 + (N) * 0x1000) CHANNEL_STAT
++                                                  ///< (0x00000008 + (N) * 0x1000) CHANNEL_INTR_I
++                                                  ///< (0x0000000c + (N) * 0x1000) CHANNEL_INTR_IE
++                                                  ///< (0x00000010 + (N) * 0x1000) CHANNEL_INTR_IV
++                                                  ///< (0x00000014 + (N) * 0x1000) CHANNEL_CONTROL
++                                                  ///< (0x00000018 + (N) * 0x1000) MSG_SIZE
++                                                  ///< (0x00000100 + (M) * 0x1000 + (N) * 0x4) MSG_IN
++                                                  ///< (0x00000200 + (M) * 0x1000 + (N) * 0x4) MSG_OUT
++    uint32_t                fill_40000[15360];    ///< padding
++    volatile uint32_t       r_IPC_MESSAGE_RAM_I;  ///< 0x0004f000 IPC0_reg_IPC_MESSAGE_RAM_I_t
++    volatile uint32_t       r_IPC_MESSAGE_RAM_IE; ///< 0x0004f004 IPC0_reg_IPC_MESSAGE_RAM_IE_t
++    volatile uint32_t const r_IPC_MESSAGE_RAM_IV; ///< 0x0004f008 IPC0_reg_IPC_MESSAGE_RAM_IV_t
++} IPC0_t;
++
++/*---------------.
++ | offset checks |
++ +--------------*/
++
++#ifdef __cplusplus
++static_assert(offsetof(IPC0_t,groupA[63].r_CHANNEL_CFG)      == 0x0003f000,"offset wrong for CHANNEL_CFG");
++static_assert(offsetof(IPC0_t,groupA[63].r_CHANNEL_STAT)     == 0x0003f004,"offset wrong for CHANNEL_STAT");
++static_assert(offsetof(IPC0_t,groupA[63].r_CHANNEL_INTR_I)   == 0x0003f008,"offset wrong for CHANNEL_INTR_I");
++static_assert(offsetof(IPC0_t,groupA[63].r_CHANNEL_INTR_IE)  == 0x0003f00c,"offset wrong for CHANNEL_INTR_IE");
++static_assert(offsetof(IPC0_t,groupA[63].r_CHANNEL_INTR_IV)  == 0x0003f010,"offset wrong for CHANNEL_INTR_IV");
++static_assert(offsetof(IPC0_t,groupA[63].r_CHANNEL_CONTROL)  == 0x0003f014,"offset wrong for CHANNEL_CONTROL");
++static_assert(offsetof(IPC0_t,groupA[63].r_MSG_SIZE)         == 0x0003f018,"offset wrong for MSG_SIZE");
++static_assert(offsetof(IPC0_t,groupA[63].r_MSG_IN[15])       == 0x0003f13c,"offset wrong for MSG_IN");
++static_assert(offsetof(IPC0_t,groupA[63].r_MSG_OUT[15])      == 0x0003f23c,"offset wrong for MSG_OUT");
++static_assert(offsetof(IPC0_t,r_IPC_MESSAGE_RAM_I)           == 0x0004f000,"offset wrong for IPC_MESSAGE_RAM_I");
++static_assert(offsetof(IPC0_t,r_IPC_MESSAGE_RAM_IE)          == 0x0004f004,"offset wrong for IPC_MESSAGE_RAM_IE");
++static_assert(offsetof(IPC0_t,r_IPC_MESSAGE_RAM_IV)          == 0x0004f008,"offset wrong for IPC_MESSAGE_RAM_IV");
++#endif // __cplusplus
++
++/*---------------------.
++ | register structures |
++ +--------------------*/
++
++
++/**
++ * (0x00000000 + (N) * 0x1000) CHANNEL_CFG
++ *
++ * bits 0 default 0x0 CH_TX_EN
++ *     Write to enable the mailbox channel associated with your MSG_IN buffer
++ * bits 1 default 0x0 CH_RX_EN
++ *     Write to enable the mailbox channel associated with your MSG_OUT buffer
++ */
++typedef union {
++  uint32_t w; ///< access 32 bit register
++  struct {
++    uint32_t f_CH_TX_EN:1; ///< bit  0 R/W
++    uint32_t f_CH_RX_EN:1; ///< bit  1 R/W
++    uint32_t fill_2_31:30; ///< padding
++  } b; ///< access bit fields
++} IPC0_reg_CHANNEL_CFG_t;
++
++/**
++ * (0x00000004 + (N) * 0x1000) CHANNEL_STAT
++ *
++ * bits 0   default 0x0 REMOTE_TX_CH_EN
++ *     Read to deduce if the remote side of the mailbox channel associated with
++ *         your MSG_IN buffer is enabled
++ * bits 1   default 0x0 REMOTE_RX_CH_EN
++ *     Read to deduce if the remote side of the mailbox channel associated with
++ *         your MSG_OUT buffer is enabled
++ * bits 3   default 0x0 CH_FREE
++ *     Read to deduce channel associated with your MSG_IN buffer is ready to
++ *         write a message
++ * bits 5:4 default 0x0 TX_CH_STATE
++ *     Read to deduce mailbox channel state associated with your MSG_IN buffer.
++ *         2'b00 = IDLE, 2'b01 = MP, 2'b10 = MC
++ * bits 7:6 default 0x0 RX_CH_STATE
++ *     Read to deduce mailbox channel state associated with your MSG_OUT
++ *         buffer. 2'b00 = IDLE, 2'b01 = MP, 2'b10 = MC
++ */
++typedef union {
++  uint32_t w; ///< access 32 bit register
++  struct {
++    uint32_t f_REMOTE_TX_CH_EN:1; ///< bit  0    R
++    uint32_t f_REMOTE_RX_CH_EN:1; ///< bit  1    R
++    uint32_t fill_2:1;            ///< padding
++    uint32_t f_CH_FREE:1;         ///< bit  3    R
++    uint32_t f_TX_CH_STATE:2;     ///< bit  4..5 R
++    uint32_t f_RX_CH_STATE:2;     ///< bit  6..7 R
++    uint32_t fill_8_31:24;        ///< padding
++  } b; ///< access bit fields
++} IPC0_reg_CHANNEL_STAT_t;
++
++/**
++ * (0x00000008 + (N) * 0x1000) CHANNEL_INTR_I
++ *
++ * bits 0  default 0x0 MESSAGE_PRESENT_I
++ * attribute: int_edge=rising
++ * attribute: clk=sys_clk
++ *     Indicates a message is present in your MSG_OUT buffer
++ * bits 16 default 0x0 MESSAGE_CLEARED_I
++ * attribute: int_edge=rising
++ * attribute: clk=sys_clk
++ *     Indicates the message in your MSG_IN buffer has been consumed
++ */
++typedef union {
++  uint32_t w; ///< access 32 bit register
++  struct {
++    uint32_t f_MESSAGE_PRESENT_I:1; ///< bit  0  R/W
++    uint32_t fill_1_15:15;          ///< padding
++    uint32_t f_MESSAGE_CLEARED_I:1; ///< bit  16 R/W
++    uint32_t fill_17_31:15;         ///< padding
++  } b; ///< access bit fields
++} IPC0_reg_CHANNEL_INTR_I_t;
++
++/**
++ * (0x0000000c + (N) * 0x1000) CHANNEL_INTR_IE
++ *
++ * bits 0  default 0x0 MESSAGE_PRESENT_E
++ * bits 16 default 0x0 MESSAGE_CLEARED_E
++ */
++typedef union {
++  uint32_t w; ///< access 32 bit register
++  struct {
++    uint32_t f_MESSAGE_PRESENT_E:1; ///< bit  0  R/W
++    uint32_t fill_1_15:15;          ///< padding
++    uint32_t f_MESSAGE_CLEARED_E:1; ///< bit  16 R/W
++    uint32_t fill_17_31:15;         ///< padding
++  } b; ///< access bit fields
++} IPC0_reg_CHANNEL_INTR_IE_t;
++
++/**
++ * (0x00000010 + (N) * 0x1000) CHANNEL_INTR_IV
++ *
++ * bits 0  default 0x0 MESSAGE_PRESENT_V
++ * bits 16 default 0x0 MESSAGE_CLEARED_V
++ */
++typedef union {
++  uint32_t w; ///< access 32 bit register
++  struct {
++    uint32_t f_MESSAGE_PRESENT_V:1; ///< bit  0  R
++    uint32_t fill_1_15:15;          ///< padding
++    uint32_t f_MESSAGE_CLEARED_V:1; ///< bit  16 R
++    uint32_t fill_17_31:15;         ///< padding
++  } b; ///< access bit fields
++} IPC0_reg_CHANNEL_INTR_IV_t;
++
++/**
++ * (0x00000014 + (N) * 0x1000) CHANNEL_CONTROL
++ *
++ * bits 0 default 0x0 REMOTE_MSG_PRESENT
++ * attribute: sync_reset=external
++ *     Used to indicate to associated channel that it has been sent a message.
++ *     Setting this field will trigger the assertion of interrupt MP in the
++ *         associated channel.
++ *     In normal use this field is set after a new message has been written to
++ *         your MSG_IN register.
++ * bits 1 default 0x0 REMOTE_MSG_CLEARED
++ * attribute: sync_reset=external
++ *     Used to indicate to associated channel that you have consumed a message.
++ *     Setting this field will trigger the assertion of interrupt MC in the
++ *         associated channel.
++ *     In normal use this field is set after a new message has been read from
++ *         your MSG_OUT register.
++ * bits 2 default 0x0 MSG_CLEARED_ACK
++ * attribute: sync_reset=external
++ *     Used to indicate to associated channel that you acknowledge the message
++ *         in your MSG_IN register has been consumed and the channel is ready
++ *         to return to IDLE.
++ *     Setting this field will de-assert your MC interrupt.
++ *     In normal use this field is set after you have recieved and handled your
++ *         MC interrupt.
++ */
++typedef union {
++  uint32_t w; ///< access 32 bit register
++  struct {
++    uint32_t f_REMOTE_MSG_PRESENT:1; ///< bit  0 R/W
++    uint32_t f_REMOTE_MSG_CLEARED:1; ///< bit  1 R/W
++    uint32_t f_MSG_CLEARED_ACK:1;    ///< bit  2 R/W
++    uint32_t fill_3_31:29;           ///< padding
++  } b; ///< access bit fields
++} IPC0_reg_CHANNEL_CONTROL_t;
++
++/**
++ * (0x00000018 + (N) * 0x1000) MSG_SIZE
++ *
++ * bits 15:0  default 0x0 MSG_SIZE_OUT
++ *     Read indication of MSGIN size from associated channel.
++ * bits 31:16 default 0x0 MSG_SIZE_IN
++ *     Write to indicate MSGOUT size to associated channel.
++ */
++typedef union {
++  uint32_t w; ///< access 32 bit register
++  struct {
++    uint16_t f_MSG_SIZE_OUT; ///< bit  0..15  R
++    uint16_t f_MSG_SIZE_IN;  ///< bit  16..31 R/W
++  } b; ///< access bit fields
++} IPC0_reg_MSG_SIZE_t;
++
++/**
++ * (0x00000100 + (M) * 0x1000 + (N) * 0x4) MSG_IN
++ *
++ * bits 31:0 default 0x0 MSG_IN
++ *     Message to associated channel
++ */
++typedef union {
++  uint32_t w; ///< access 32 bit register
++  struct {
++    uint32_t f_MSG_IN; ///< bit  0..31 R/W
++  } b; ///< access bit fields
++} IPC0_reg_MSG_IN_t;
++
++/**
++ * (0x00000200 + (M) * 0x1000 + (N) * 0x4) MSG_OUT
++ *
++ * bits 31:0 default 0x0 MSG_OUT
++ *     Message from associated channel
++ */
++typedef union {
++  uint32_t w; ///< access 32 bit register
++  struct {
++    uint32_t f_MSG_OUT; ///< bit  0..31 R/W
++  } b; ///< access bit fields
++} IPC0_reg_MSG_OUT_t;
++
++/**
++ * 0x0004f000 IPC_MESSAGE_RAM_I
++ *
++ * bits 0  default 0x0 CORRECTABLE_I1
++ * attribute: int_edge=rising
++ * attribute: clk=sys_clk
++ *     Indicates a correctable error in the IPC RAM.
++ * bits 16 default 0x0 UNCORRECTABLE_I2
++ * attribute: int_edge=rising
++ * attribute: clk=sys_clk
++ *     Indicates an uncorrectable error in the IPC RAM.
++ */
++typedef union {
++  uint32_t w; ///< access 32 bit register
++  struct {
++    uint32_t f_CORRECTABLE_I1:1;   ///< bit  0  R/W
++    uint32_t fill_1_15:15;         ///< padding
++    uint32_t f_UNCORRECTABLE_I2:1; ///< bit  16 R/W
++    uint32_t fill_17_31:15;        ///< padding
++  } b; ///< access bit fields
++} IPC0_reg_IPC_MESSAGE_RAM_I_t;
++
++/**
++ * 0x0004f004 IPC_MESSAGE_RAM_IE
++ *
++ * bits 0  default 0x0 CORRECTABLE_E1
++ * bits 16 default 0x0 UNCORRECTABLE_E2
++ */
++typedef union {
++  uint32_t w; ///< access 32 bit register
++  struct {
++    uint32_t f_CORRECTABLE_E1:1;   ///< bit  0  R/W
++    uint32_t fill_1_15:15;         ///< padding
++    uint32_t f_UNCORRECTABLE_E2:1; ///< bit  16 R/W
++    uint32_t fill_17_31:15;        ///< padding
++  } b; ///< access bit fields
++} IPC0_reg_IPC_MESSAGE_RAM_IE_t;
++
++/**
++ * 0x0004f008 IPC_MESSAGE_RAM_IV
++ *
++ * bits 0  default 0x0 CORRECTABLE_V1
++ * bits 16 default 0x0 UNCORRECTABLE_V2
++ */
++typedef union {
++  uint32_t w; ///< access 32 bit register
++  struct {
++    uint32_t f_CORRECTABLE_V1:1;   ///< bit  0  R
++    uint32_t fill_1_15:15;         ///< padding
++    uint32_t f_UNCORRECTABLE_V2:1; ///< bit  16 R
++    uint32_t fill_17_31:15;        ///< padding
++  } b; ///< access bit fields
++} IPC0_reg_IPC_MESSAGE_RAM_IV_t;
++
++/// register offsets
++///@{
++#define IPC0_REG_CHANNEL_CFG( N )     (0x00000000 + (N) * 0x1000)
++#define IPC0_REG_CHANNEL_STAT( N )    (0x00000004 + (N) * 0x1000)
++#define IPC0_REG_CHANNEL_INTR_I( N )  (0x00000008 + (N) * 0x1000)
++#define IPC0_REG_CHANNEL_INTR_IE( N ) (0x0000000c + (N) * 0x1000)
++#define IPC0_REG_CHANNEL_INTR_IV( N ) (0x00000010 + (N) * 0x1000)
++#define IPC0_REG_CHANNEL_CONTROL( N ) (0x00000014 + (N) * 0x1000)
++#define IPC0_REG_MSG_SIZE( N )        (0x00000018 + (N) * 0x1000)
++#define IPC0_REG_MSG_IN( M,N )        (0x00000100 + (M) * 0x1000 + (N) * 0x4)
++#define IPC0_REG_MSG_OUT( M,N )       (0x00000200 + (M) * 0x1000 + (N) * 0x4)
++#define IPC0_REG_IPC_MESSAGE_RAM_I    0x0004f000
++#define IPC0_REG_IPC_MESSAGE_RAM_IE   0x0004f004
++#define IPC0_REG_IPC_MESSAGE_RAM_IV   0x0004f008
++///@}
++
++/// field defines
++///@{
++
++#define IPC0_REG_CHANNEL_CFG_INDEX_N_Min      0
++#define IPC0_REG_CHANNEL_CFG_INDEX_N_Max      63
++#define IPC0_REG_CHANNEL_CFG_INDEX_N_Size     64
++#define IPC0_REG_CHANNEL_CFG_INDEX_N_Offset   0x1000
++
++#define IPC0_REG_CHANNEL_CFG_UnusedMsk        0xfffffffc
++#define IPC0_REG_CHANNEL_CFG_Default          0x00000000
++#define IPC0_REG_CHANNEL_CFG_BIT_CH_TX_EN_Msk 0x00000001
++#define IPC0_REG_CHANNEL_CFG_BIT_CH_TX_EN_Pos 0
++#define IPC0_REG_CHANNEL_CFG_BIT_CH_RX_EN_Msk 0x00000002
++#define IPC0_REG_CHANNEL_CFG_BIT_CH_RX_EN_Pos 1
++
++#define IPC0_REG_CHANNEL_STAT_INDEX_N_Min             0
++#define IPC0_REG_CHANNEL_STAT_INDEX_N_Max             63
++#define IPC0_REG_CHANNEL_STAT_INDEX_N_Size            64
++#define IPC0_REG_CHANNEL_STAT_INDEX_N_Offset          0x1000
++
++#define IPC0_REG_CHANNEL_STAT_UnusedMsk               0xffffff04
++#define IPC0_REG_CHANNEL_STAT_Default                 0x00000000
++#define IPC0_REG_CHANNEL_STAT_BIT_REMOTE_TX_CH_EN_Msk 0x00000001
++#define IPC0_REG_CHANNEL_STAT_BIT_REMOTE_TX_CH_EN_Pos 0
++#define IPC0_REG_CHANNEL_STAT_BIT_REMOTE_RX_CH_EN_Msk 0x00000002
++#define IPC0_REG_CHANNEL_STAT_BIT_REMOTE_RX_CH_EN_Pos 1
++#define IPC0_REG_CHANNEL_STAT_BIT_CH_FREE_Msk         0x00000008
++#define IPC0_REG_CHANNEL_STAT_BIT_CH_FREE_Pos         3
++#define IPC0_REG_CHANNEL_STAT_BIT_TX_CH_STATE_Msk     0x00000030
++#define IPC0_REG_CHANNEL_STAT_BIT_TX_CH_STATE_Pos     4
++#define IPC0_REG_CHANNEL_STAT_BIT_RX_CH_STATE_Msk     0x000000c0
++#define IPC0_REG_CHANNEL_STAT_BIT_RX_CH_STATE_Pos     6
++
++#define IPC0_REG_CHANNEL_INTR_I_INDEX_N_Min               0
++#define IPC0_REG_CHANNEL_INTR_I_INDEX_N_Max               63
++#define IPC0_REG_CHANNEL_INTR_I_INDEX_N_Size              64
++#define IPC0_REG_CHANNEL_INTR_I_INDEX_N_Offset            0x1000
++
++#define IPC0_REG_CHANNEL_INTR_I_UnusedMsk                 0xfffefffe
++#define IPC0_REG_CHANNEL_INTR_I_Default                   0x00000000
++#define IPC0_REG_CHANNEL_INTR_I_BIT_MESSAGE_PRESENT_I_Msk 0x00000001
++#define IPC0_REG_CHANNEL_INTR_I_BIT_MESSAGE_PRESENT_I_Pos 0
++#define IPC0_REG_CHANNEL_INTR_I_BIT_MESSAGE_CLEARED_I_Msk 0x00010000
++#define IPC0_REG_CHANNEL_INTR_I_BIT_MESSAGE_CLEARED_I_Pos 16
++
++#define IPC0_REG_CHANNEL_INTR_IE_INDEX_N_Min               0
++#define IPC0_REG_CHANNEL_INTR_IE_INDEX_N_Max               63
++#define IPC0_REG_CHANNEL_INTR_IE_INDEX_N_Size              64
++#define IPC0_REG_CHANNEL_INTR_IE_INDEX_N_Offset            0x1000
++
++#define IPC0_REG_CHANNEL_INTR_IE_UnusedMsk                 0xfffefffe
++#define IPC0_REG_CHANNEL_INTR_IE_Default                   0x00000000
++#define IPC0_REG_CHANNEL_INTR_IE_BIT_MESSAGE_PRESENT_E_Msk 0x00000001
++#define IPC0_REG_CHANNEL_INTR_IE_BIT_MESSAGE_PRESENT_E_Pos 0
++#define IPC0_REG_CHANNEL_INTR_IE_BIT_MESSAGE_CLEARED_E_Msk 0x00010000
++#define IPC0_REG_CHANNEL_INTR_IE_BIT_MESSAGE_CLEARED_E_Pos 16
++
++#define IPC0_REG_CHANNEL_INTR_IV_INDEX_N_Min               0
++#define IPC0_REG_CHANNEL_INTR_IV_INDEX_N_Max               63
++#define IPC0_REG_CHANNEL_INTR_IV_INDEX_N_Size              64
++#define IPC0_REG_CHANNEL_INTR_IV_INDEX_N_Offset            0x1000
++
++#define IPC0_REG_CHANNEL_INTR_IV_UnusedMsk                 0xfffefffe
++#define IPC0_REG_CHANNEL_INTR_IV_Default                   0x00000000
++#define IPC0_REG_CHANNEL_INTR_IV_BIT_MESSAGE_PRESENT_V_Msk 0x00000001
++#define IPC0_REG_CHANNEL_INTR_IV_BIT_MESSAGE_PRESENT_V_Pos 0
++#define IPC0_REG_CHANNEL_INTR_IV_BIT_MESSAGE_CLEARED_V_Msk 0x00010000
++#define IPC0_REG_CHANNEL_INTR_IV_BIT_MESSAGE_CLEARED_V_Pos 16
++
++#define IPC0_REG_CHANNEL_CONTROL_INDEX_N_Min                0
++#define IPC0_REG_CHANNEL_CONTROL_INDEX_N_Max                63
++#define IPC0_REG_CHANNEL_CONTROL_INDEX_N_Size               64
++#define IPC0_REG_CHANNEL_CONTROL_INDEX_N_Offset             0x1000
++
++#define IPC0_REG_CHANNEL_CONTROL_UnusedMsk                  0xfffffff8
++#define IPC0_REG_CHANNEL_CONTROL_Default                    0x00000000
++#define IPC0_REG_CHANNEL_CONTROL_BIT_REMOTE_MSG_PRESENT_Msk 0x00000001
++#define IPC0_REG_CHANNEL_CONTROL_BIT_REMOTE_MSG_PRESENT_Pos 0
++#define IPC0_REG_CHANNEL_CONTROL_BIT_REMOTE_MSG_CLEARED_Msk 0x00000002
++#define IPC0_REG_CHANNEL_CONTROL_BIT_REMOTE_MSG_CLEARED_Pos 1
++#define IPC0_REG_CHANNEL_CONTROL_BIT_MSG_CLEARED_ACK_Msk    0x00000004
++#define IPC0_REG_CHANNEL_CONTROL_BIT_MSG_CLEARED_ACK_Pos    2
++
++#define IPC0_REG_MSG_SIZE_INDEX_N_Min          0
++#define IPC0_REG_MSG_SIZE_INDEX_N_Max          63
++#define IPC0_REG_MSG_SIZE_INDEX_N_Size         64
++#define IPC0_REG_MSG_SIZE_INDEX_N_Offset       0x1000
++
++#define IPC0_REG_MSG_SIZE_UnusedMsk            0x00000000
++#define IPC0_REG_MSG_SIZE_Default              0x00000000
++#define IPC0_REG_MSG_SIZE_BIT_MSG_SIZE_OUT_Msk 0x0000ffff
++#define IPC0_REG_MSG_SIZE_BIT_MSG_SIZE_OUT_Pos 0
++#define IPC0_REG_MSG_SIZE_BIT_MSG_SIZE_IN_Msk  0xffff0000
++#define IPC0_REG_MSG_SIZE_BIT_MSG_SIZE_IN_Pos  16
++
++#define IPC0_REG_MSG_IN_INDEX_M_Min    0
++#define IPC0_REG_MSG_IN_INDEX_M_Max    63
++#define IPC0_REG_MSG_IN_INDEX_M_Size   64
++#define IPC0_REG_MSG_IN_INDEX_M_Offset 0x1000
++#define IPC0_REG_MSG_IN_INDEX_N_Min    0
++#define IPC0_REG_MSG_IN_INDEX_N_Max    15
++#define IPC0_REG_MSG_IN_INDEX_N_Size   16
++#define IPC0_REG_MSG_IN_INDEX_N_Offset 0x4
++
++#define IPC0_REG_MSG_IN_UnusedMsk      0x00000000
++#define IPC0_REG_MSG_IN_Default        0x00000000
++#define IPC0_REG_MSG_IN_BIT_MSG_IN_Msk 0xffffffff
++#define IPC0_REG_MSG_IN_BIT_MSG_IN_Pos 0
++
++#define IPC0_REG_MSG_OUT_INDEX_M_Min     0
++#define IPC0_REG_MSG_OUT_INDEX_M_Max     63
++#define IPC0_REG_MSG_OUT_INDEX_M_Size    64
++#define IPC0_REG_MSG_OUT_INDEX_M_Offset  0x1000
++#define IPC0_REG_MSG_OUT_INDEX_N_Min     0
++#define IPC0_REG_MSG_OUT_INDEX_N_Max     15
++#define IPC0_REG_MSG_OUT_INDEX_N_Size    16
++#define IPC0_REG_MSG_OUT_INDEX_N_Offset  0x4
++
++#define IPC0_REG_MSG_OUT_UnusedMsk       0x00000000
++#define IPC0_REG_MSG_OUT_Default         0x00000000
++#define IPC0_REG_MSG_OUT_BIT_MSG_OUT_Msk 0xffffffff
++#define IPC0_REG_MSG_OUT_BIT_MSG_OUT_Pos 0
++
++
++#define IPC0_REG_IPC_MESSAGE_RAM_I_UnusedMsk                0xfffefffe
++#define IPC0_REG_IPC_MESSAGE_RAM_I_Default                  0x00000000
++#define IPC0_REG_IPC_MESSAGE_RAM_I_BIT_CORRECTABLE_I1_Msk   0x00000001
++#define IPC0_REG_IPC_MESSAGE_RAM_I_BIT_CORRECTABLE_I1_Pos   0
++#define IPC0_REG_IPC_MESSAGE_RAM_I_BIT_UNCORRECTABLE_I2_Msk 0x00010000
++#define IPC0_REG_IPC_MESSAGE_RAM_I_BIT_UNCORRECTABLE_I2_Pos 16
++
++
++#define IPC0_REG_IPC_MESSAGE_RAM_IE_UnusedMsk                0xfffefffe
++#define IPC0_REG_IPC_MESSAGE_RAM_IE_Default                  0x00000000
++#define IPC0_REG_IPC_MESSAGE_RAM_IE_BIT_CORRECTABLE_E1_Msk   0x00000001
++#define IPC0_REG_IPC_MESSAGE_RAM_IE_BIT_CORRECTABLE_E1_Pos   0
++#define IPC0_REG_IPC_MESSAGE_RAM_IE_BIT_UNCORRECTABLE_E2_Msk 0x00010000
++#define IPC0_REG_IPC_MESSAGE_RAM_IE_BIT_UNCORRECTABLE_E2_Pos 16
++
++
++#define IPC0_REG_IPC_MESSAGE_RAM_IV_UnusedMsk                0xfffefffe
++#define IPC0_REG_IPC_MESSAGE_RAM_IV_Default                  0x00000000
++#define IPC0_REG_IPC_MESSAGE_RAM_IV_BIT_CORRECTABLE_V1_Msk   0x00000001
++#define IPC0_REG_IPC_MESSAGE_RAM_IV_BIT_CORRECTABLE_V1_Pos   0
++#define IPC0_REG_IPC_MESSAGE_RAM_IV_BIT_UNCORRECTABLE_V2_Msk 0x00010000
++#define IPC0_REG_IPC_MESSAGE_RAM_IV_BIT_UNCORRECTABLE_V2_Pos 16
++///@}
++
++#endif /* _P64H_IPC0_REGS_H */
+diff --git a/lib/utils/ipc/microchip/p64h_utils.h b/lib/utils/ipc/microchip/p64h_utils.h
+new file mode 100644
+index 0000000..0823ddd
+--- /dev/null
++++ b/lib/utils/ipc/microchip/p64h_utils.h
+@@ -0,0 +1,48 @@
++// (c) 2023 Microchip Technology Inc.
++// SPDX-License-Identifier: MIT
++
++/**
++ * @file
++ * @brief
++ * Defines set of common funtions for drivers in OpenSBI
++ */
++
++#ifndef _P64H_UTILS_H
++#define _P64H_UTILS_H
++
++#include <platform_override.h>
++#include <sbi/sbi_error.h>
++#include <sbi/riscv_io.h>
++#include <sbi/sbi_console.h>
++
++/// empty, not needed in linux environment
++#define P64H_HWDESC_CONST
++
++/// defines the configuration of an irq channel associated with a peripheral
++typedef struct p64h_irq_channel {
++    unsigned number; ///< IRQ number
++    // create enum???
++    uint8_t sensitivity; ///< IRQ source sensitivity type
++} p64h_irq_t;
++
++/// shortcut for 32-bit register read operation
++/**
++ * @brief Read from a 32-bit register, to be used in OpenSBI/Linux
++ *
++ * @param[in] addr - address of the register
++ *
++ * @return
++ *  32-bit value read from the register
++ */
++static inline volatile uint32_t reg_read32l(void* addr) { return readl((addr)); }
++
++/// shortcut for 32-bit register write operation
++/**
++ * @brief Write to a 32-bit register, to be used in OpenSBI/Linux
++ *
++ * @param[in] addr - address of the register
++ * @param[in] value - value to be written
++ */
++static inline void reg_write32l(void* addr, uint32_t value) { writel(value, (addr)); }
++
++#endif
+diff --git a/lib/utils/ipc/objects.mk b/lib/utils/ipc/objects.mk
+new file mode 100755
+index 0000000..d5b110e
+--- /dev/null
++++ b/lib/utils/ipc/objects.mk
+@@ -0,0 +1,16 @@
++#
++# SPDX-License-Identifier: BSD-2-Clause
++#
++# Copyright (c) 2020 Western Digital Corporation or its affiliates.
++#
++#
++P64H_IPC_FOR_OPENSBI = 1
++libsbiutils-objs-$(CONFIG_FDT_IPC) += ipc/fdt_ipc.o
++
++
++carray-fdt_ipc_drivers-$(CONFIG_FDT_IPC) += fdt_ipc_microchip_p64h
++libsbiutils-objs-$(CONFIG_FDT_IPC) += ipc/fdt_ipc_drivers.carray.o
++libsbiutils-objs-$(CONFIG_FDT_IPC) += ipc/fdt_ipc_microchip_p64h.o
++
++# Helios IPC driver
++libsbiutils-objs-$(CONFIG_FDT_IPC) += ipc/microchip/p64h_ipc.o
+diff --git a/lib/utils/serial/uart8250.c b/lib/utils/serial/uart8250.c
+index 1fe053f..406f7e3 100644
+--- a/lib/utils/serial/uart8250.c
++++ b/lib/utils/serial/uart8250.c
+@@ -7,10 +7,8 @@
+  *   Anup Patel <anup.patel@wdc.com>
+  */
+ 
+-#include <sbi/riscv_asm.h>
+ #include <sbi/riscv_io.h>
+ #include <sbi/sbi_console.h>
+-#include <sbi/sbi_domain.h>
+ #include <sbi_utils/serial/uart8250.h>
+ 
+ /* clang-format off */
+@@ -38,7 +36,7 @@
+ #define UART_LSR_OE		0x02	/* Overrun error indicator */
+ #define UART_LSR_DR		0x01	/* Receiver data ready */
+ #define UART_LSR_BRK_ERROR_BITS	0x1E	/* BI, FE, PE, OE bits */
+-
++#define UART_FLD_OFFSET    48   /* I/O: Divisor Latch Fraction Register */
+ /* clang-format on */
+ 
+ static volatile char *uart8250_base;
+@@ -97,16 +95,34 @@ int uart8250_init(unsigned long base, u32 in_freq, u32 baudrate, u32 reg_shift,
+ {
+ 	u16 bdiv = 0;
+ 
++#ifdef CONFIG_P64H_SERIAL_FRACTIONAL_DIVISOR	
++	u32 fld_size = 0;
++        u32 bdiv_rem = 0;
++#endif /* CONFIG_P64H_SERIAL_FRACTIONAL_DIVISOR */
++
+ 	uart8250_base      = (volatile char *)base + reg_offset;
+ 	uart8250_reg_shift = reg_shift;
+ 	uart8250_reg_width = reg_width;
+ 	uart8250_in_freq   = in_freq;
+ 	uart8250_baudrate  = baudrate;
+ 
++	/* detect fractional divisor */
++#ifdef CONFIG_P64H_SERIAL_FRACTIONAL_DIVISOR
++	set_reg(UART_FLD_OFFSET, 0xFF);
++	fld_size = get_reg(UART_FLD_OFFSET);
++	set_reg(UART_FLD_OFFSET, 0x00);
++	if (fld_size == 0) {
++		if (uart8250_baudrate) {
++			bdiv = (uart8250_in_freq + 8 * uart8250_baudrate) / (16 * uart8250_baudrate);
++		}
++	} else {
++		bdiv = (uart8250_in_freq) / (16 * uart8250_baudrate);
++	}
++#else
+ 	if (uart8250_baudrate) {
+-		bdiv = (uart8250_in_freq + 8 * uart8250_baudrate) /
+-		       (16 * uart8250_baudrate);
++		bdiv = (uart8250_in_freq + 8 * uart8250_baudrate) / (16 * uart8250_baudrate);
+ 	}
++#endif /* CONFIG_P64H_SERIAL_FRACTIONAL_DIVISOR */
+ 
+ 	/* Disable all interrupts */
+ 	set_reg(UART_IER_OFFSET, 0x00);
+@@ -133,9 +149,17 @@ int uart8250_init(unsigned long base, u32 in_freq, u32 baudrate, u32 reg_shift,
+ 	/* Set scratchpad */
+ 	set_reg(UART_SCR_OFFSET, 0x00);
+ 
++#ifdef CONFIG_P64H_SERIAL_FRACTIONAL_DIVISOR
++	/* set fractional divisor */
++    if (fld_size != 0)
++    {        
++        fld_size = fld_size + 1;		
++		bdiv_rem = (uart8250_in_freq) % (16 * uart8250_baudrate);
++		set_reg(UART_FLD_OFFSET,(bdiv_rem*fld_size)/(16 * uart8250_baudrate));
++    }
++#endif /* CONFIG_P64H_SERIAL_FRACTIONAL_DIVISOR */
++
+ 	sbi_console_set_device(&uart8250_console);
+ 
+-	return sbi_domain_root_add_memrange(base, PAGE_SIZE, PAGE_SIZE,
+-					    (SBI_DOMAIN_MEMREGION_MMIO |
+-					    SBI_DOMAIN_MEMREGION_SHARED_SURW_MRW));
++	return 0;
+ }
+diff --git a/platform/generic/Kconfig b/platform/generic/Kconfig
+index 688da3f..c1198a4 100644
+--- a/platform/generic/Kconfig
++++ b/platform/generic/Kconfig
+@@ -71,4 +71,7 @@ config PLATFORM_THEAD
+ source "$(OPENSBI_SRC_DIR)/platform/generic/andes/Kconfig"
+ source "$(OPENSBI_SRC_DIR)/platform/generic/thead/Kconfig"
+ 
++source "$(OPENSBI_SRC_DIR)/platform/generic/microchip/p64h/Kconfig"
++source "$(OPENSBI_SRC_DIR)/platform/generic/sifive/Kconfig"
++
+ endif
+diff --git a/platform/generic/configs/p64h-defconfig b/platform/generic/configs/p64h-defconfig
+new file mode 100644
+index 0000000..c629dc8
+--- /dev/null
++++ b/platform/generic/configs/p64h-defconfig
+@@ -0,0 +1,20 @@
++CONFIG_PLATFORM_MICROCHIP_P64H=y
++CONFIG_P64H_ECALL=y
++CONFIG_P64H_ECALL_IPC=y
++CONFIG_P64H_SERIAL_FRACTIONAL_DIVISOR=y
++CONFIG_FDT_GPIO=y
++CONFIG_FDT_I2C=y
++CONFIG_FDT_IPC=y
++CONFIG_FDT_IPC_MICROCHIP_P64H=y
++CONFIG_FDT_IPI=y
++CONFIG_FDT_IPI_MSWI=y
++CONFIG_FDT_IRQCHIP=y
++CONFIG_FDT_IRQCHIP_APLIC=y
++CONFIG_FDT_IRQCHIP_IMSIC=y
++CONFIG_FDT_IRQCHIP_PLIC=y
++CONFIG_FDT_RESET=y
++CONFIG_FDT_RESET_GPIO=y
++CONFIG_FDT_SERIAL=y
++CONFIG_FDT_SERIAL_UART8250=y
++CONFIG_FDT_TIMER=y
++CONFIG_FDT_TIMER_MTIMER=y
+diff --git a/platform/generic/configs/p64h-defconfig-hwemu b/platform/generic/configs/p64h-defconfig-hwemu
+new file mode 100644
+index 0000000..56fcbd0
+--- /dev/null
++++ b/platform/generic/configs/p64h-defconfig-hwemu
+@@ -0,0 +1,16 @@
++CONFIG_PLATFORM_MICROCHIP_P64H=y
++CONFIG_P64H_ECALL=y
++CONFIG_P64H_ECALL_IPC=y
++CONFIG_P64H_SERIAL_FRACTIONAL_DIVISOR=y
++CONFIG_P64H_FDT_TURBO_MODE=y
++CONFIG_FDT_IPC=y
++CONFIG_FDT_IPC_MICROCHIP_P64H=y
++CONFIG_FDT_IPI=y
++CONFIG_FDT_IPI_MSWI=y
++CONFIG_FDT_IRQCHIP=y
++CONFIG_FDT_IRQCHIP_APLIC=y
++CONFIG_FDT_IRQCHIP_IMSIC=y
++CONFIG_FDT_SERIAL=y
++CONFIG_FDT_SERIAL_UART8250=y
++CONFIG_FDT_TIMER=y
++CONFIG_FDT_TIMER_MTIMER=y
+diff --git a/platform/generic/include/microchip/microchip_sbi_ecall.h b/platform/generic/include/microchip/microchip_sbi_ecall.h
+new file mode 100644
+index 0000000..2cbbd33
+--- /dev/null
++++ b/platform/generic/include/microchip/microchip_sbi_ecall.h
+@@ -0,0 +1,123 @@
++/* (c) 2024 Microchip Technology Inc. */
++/* SPDX-License-Identifier: MIT */
++
++#ifndef MICROCHIP_SBI_H
++#define MICROCHIP_SBI_H
++
++#define MICROCHIP_VENDOR_ID	       0x29
++#define SBI_EXT_MICROCHIP	       (SBI_EXT_VENDOR_START | MICROCHIP_VENDOR_ID)
++
++#define MCHP_SBI_ECALL_CAT_OFFSET  0x100
++
++#define DECL_MCHP_SBI_ECALL_CAT(cat_name, cat_id) \
++	cat_name = (cat_id * MCHP_SBI_ECALL_CAT_OFFSET),
++
++#define DECL_MCHP_SBI_ECALL_FID(cat_name, ecall_name, ecall_id) \
++	ecall_name = (cat_name | ecall_id),
++
++/* Microchip SBI Ecall Categories */
++enum mchp_sbi_ecall_cat {
++	DECL_MCHP_SBI_ECALL_CAT(MCHP_SBI_CAT_LEGACY, 0)
++	DECL_MCHP_SBI_ECALL_CAT(MCHP_SBI_CAT_IPC, 1)
++	DECL_MCHP_SBI_ECALL_CAT(MCHP_SBI_CAT_GPIO, 2)
++};
++
++/* Microchip SBI Ecall Function IDs */
++enum mchp_sbi_ecall_fid {
++
++	/* Legacy FIDs */
++	DECL_MCHP_SBI_ECALL_FID(MCHP_SBI_CAT_LEGACY, SBI_EXT_IHC_CTX_INIT, 0x0)
++	DECL_MCHP_SBI_ECALL_FID(MCHP_SBI_CAT_LEGACY, SBI_EXT_IHC_SEND, 0x1)
++	DECL_MCHP_SBI_ECALL_FID(MCHP_SBI_CAT_LEGACY, SBI_EXT_IHC_RECEIVE, 0x2)
++	DECL_MCHP_SBI_ECALL_FID(MCHP_SBI_CAT_LEGACY, SBI_EXT_RPROC_STATE, 0x3)
++	DECL_MCHP_SBI_ECALL_FID(MCHP_SBI_CAT_LEGACY, SBI_EXT_RPROC_START, 0x4)
++	DECL_MCHP_SBI_ECALL_FID(MCHP_SBI_CAT_LEGACY, SBI_EXT_RPROC_STOP, 0x5)
++	DECL_MCHP_SBI_ECALL_FID(MCHP_SBI_CAT_LEGACY, SBI_EXT_HSS_REBOOT, 0x10)
++	DECL_MCHP_SBI_ECALL_FID(MCHP_SBI_CAT_LEGACY, SBI_EXT_CRYPTO_INIT, 0x11)
++	DECL_MCHP_SBI_ECALL_FID(MCHP_SBI_CAT_LEGACY, SBI_EXT_CRYPTO_SERVICES_PROBE, 0x12)
++	DECL_MCHP_SBI_ECALL_FID(MCHP_SBI_CAT_LEGACY, SBI_EXT_CRYPTO_SERVICES, 0x13)
++
++	/* Inter-Processor Communication (IPC) FIDs */
++	DECL_MCHP_SBI_ECALL_FID(MCHP_SBI_CAT_IPC, SBI_EXT_IPC_PROBE, 0x0)
++	DECL_MCHP_SBI_ECALL_FID(MCHP_SBI_CAT_IPC, SBI_EXT_IPC_CH_INIT, 0x1)
++	DECL_MCHP_SBI_ECALL_FID(MCHP_SBI_CAT_IPC, SBI_EXT_IPC_SEND, 0x2)
++	DECL_MCHP_SBI_ECALL_FID(MCHP_SBI_CAT_IPC, SBI_EXT_IPC_RECEIVE, 0x3)
++	DECL_MCHP_SBI_ECALL_FID(MCHP_SBI_CAT_IPC, SBI_EXT_IPC_STATUS, 0x4)
++
++};
++
++ // +--------------------------------------------------+
++ // | MCHP_SBI_CAT_IPC Extensions Enums and Structures |
++ // +--------------------------------------------------+
++
++/**
++ * enum mchp_ipc_hw - IPC hardware types for SBI ecall.
++ * @MIV_IHC: Mi-V Inter-Hart Communication (IHC)
++ * @RESERVED1: Reserved value 1
++ * @RESERVED2: Reserved value 2
++ */
++enum mchp_ipc_hw {
++	MIV_IHC,
++	RESERVED1,
++	RESERVED2,
++};
++
++/**
++ * struct mchp_ipc_probe - IPC probe information for SBI ecall.
++ * @hw_type: Hardware type of the IPC
++ * @num_channels: Number of channels supported by the IPC
++ *
++ * This structure contains information about the IPC hardware for probing.
++ */
++struct mchp_ipc_probe {
++	enum mchp_ipc_hw hw_type;
++	u8 num_channels;
++};
++
++/**
++ * struct mchp_ipc_init - IPC initialization parameters for SBI ecall.
++ * @max_msg_size: Maximum IPC msg size in bytes
++ *
++ * This structure defines initialization parameters for the IPC.
++ */
++struct mchp_ipc_init {
++	u16 max_msg_size;
++};
++
++/**
++ * struct mchp_ipc_sbi_msg - Structure for IPC message for SBI ecall.
++ * @buf_addr: Physical address of the buffer for the IPC message
++ * @size: Size of the IPC message in bytes
++ *
++ * This structure defines the format for an IPC message.
++ */
++struct mchp_ipc_sbi_msg {
++	u64 buf_addr;
++	u16 size;
++};
++
++/**
++ * struct mchp_ipc_sbi_rx_msg - Structure for IPC receive message for SBI ecall.
++ * @msg: IPC SBI message structure
++ * @irq_type: IRQ type for the received message
++ *
++ * This structure defines the format for an IPC receive message.
++ */
++struct mchp_ipc_sbi_rx_msg {
++	struct mchp_ipc_sbi_msg msg;
++	u8 irq_type;
++};
++
++/**
++ * enum mchp_ipc_irq_type - IPC interrupt types for SBI ecall.
++ * @IPC_OPS_NOT_SUPPORTED: Interrupt aggregation is not supported
++ * @IPC_MP_IRQ: Message Present pending event
++ * @IPC_MC_IRQ: Message Cleared pending event
++ */
++enum mchp_ipc_irq_type {
++	IPC_OPS_NOT_SUPPORTED = (1U << 0),
++	IPC_MP_IRQ            = (1U << 1),
++	IPC_MC_IRQ            = (1U << 2),
++};
++
++#endif
+\ No newline at end of file
+diff --git a/platform/generic/include/microchip/p64h/p64h-sbi-ecall.h b/platform/generic/include/microchip/p64h/p64h-sbi-ecall.h
+new file mode 100644
+index 0000000..f0d0930
+--- /dev/null
++++ b/platform/generic/include/microchip/p64h/p64h-sbi-ecall.h
+@@ -0,0 +1,57 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * (c) 2022 Microchip Technology Inc.
++ *
++ *  Microchip P64H ecall definition
++ */
++#ifndef __P64H_SBI_ECALL__
++#define __P64H_SBI_ECALL__
++
++#define SIFIVE_MVENDOR_ID	0x489
++#define SBI_EXT_SIFIVE	(SBI_EXT_VENDOR_START |	SIFIVE_MVENDOR_ID)
++
++#define DECL_P64H_ECALL_CAT(ecall_cat, id_cat) ecall_cat = id_cat << 16,
++#define GET_ECALL_CAT(ecall_cat) (ecall_cat & 0xFFFF0000)
++
++#define DECL_P64H_ECALL_ID(ecall_cat, ecall_name, ecall_id) ecall_name = (ecall_cat | ecall_id),
++#define GET_ECALL_ID(ecall) (ecall_id & 0xFFFF)
++
++#define SBI_EXT_SIFIVE_CACHE_REGION 	0
++#define SBI_EXT_SIFIVE_CACHE_ALL 	1
++#define SBI_EXT_SIFIVE_CSR_R		2
++#define SBI_EXT_SIFIVE_CSR_W		3
++
++/* P64H ecall categories */
++enum {
++    DECL_P64H_ECALL_CAT(P64H_ECALL_CAT_IPC, 0)
++    DECL_P64H_ECALL_CAT(P64H_ECALL_CAT_SIFIVE, 1)
++    DECL_P64H_ECALL_CAT(P64H_ECALL_CAT_OTHER, 2)
++};
++
++/* P64H ecall identifiers */
++enum p64h_ecall {
++
++    /* HSPSC 'IPC' category ecalls id - added by Microchip */
++    DECL_P64H_ECALL_ID(P64H_ECALL_CAT_IPC, P64H_ECALL_IPC_INIT, 0)
++    DECL_P64H_ECALL_ID(P64H_ECALL_CAT_IPC, P64H_ECALL_IPC_CHNL_DUMP, 1)
++    DECL_P64H_ECALL_ID(P64H_ECALL_CAT_IPC, P64H_ECALL_IPC_INTR_ENABLE, 2)
++    DECL_P64H_ECALL_ID(P64H_ECALL_CAT_IPC, P64H_ECALL_IPC_SEND_MSG, 3)
++    DECL_P64H_ECALL_ID(P64H_ECALL_CAT_IPC, P64H_ECALL_IPC_CLEAR_MSG, 4)
++    DECL_P64H_ECALL_ID(P64H_ECALL_CAT_IPC, P64H_ECALL_IPC_MSG_GET, 5)
++    DECL_P64H_ECALL_ID(P64H_ECALL_CAT_IPC, P64H_ECALL_IPC_MSG_SIZE_GET, 6)
++    DECL_P64H_ECALL_ID(P64H_ECALL_CAT_IPC, P64H_ECALL_CHECK_MC, 7)
++    DECL_P64H_ECALL_ID(P64H_ECALL_CAT_IPC, P64H_ECALL_CLEAR_ACK, 8)
++
++    /* SIFIVE category ecalls id - all vendor extensions added by SIFIVE*/
++    DECL_P64H_ECALL_ID(P64H_ECALL_CAT_SIFIVE, SIFIVE_ECALL_CACHE_REGION, SBI_EXT_SIFIVE_CACHE_REGION)
++    DECL_P64H_ECALL_ID(P64H_ECALL_CAT_SIFIVE, SIFIVE_ECALL_CACHE_ALL, SBI_EXT_SIFIVE_CACHE_ALL)
++    DECL_P64H_ECALL_ID(P64H_ECALL_CAT_SIFIVE, SIFIVE_ECALL_CSR_READ, SBI_EXT_SIFIVE_CSR_R)
++    DECL_P64H_ECALL_ID(P64H_ECALL_CAT_SIFIVE, SIFIVE_ECALL_CSR_WRITE, SBI_EXT_SIFIVE_CSR_W)
++
++    /* HSPSC 'OTHER' category ecalls id */
++    DECL_P64H_ECALL_ID(P64H_ECALL_CAT_OTHER, P64H_ECALL_OTHER_MSG0, 0)
++
++};
++
++#endif /* __P64H_SBI_ECALL__*/
+diff --git a/platform/generic/include/microchip/p64h/sbi-ecall-ipc.h b/platform/generic/include/microchip/p64h/sbi-ecall-ipc.h
+new file mode 100644
+index 0000000..1ed9241
+--- /dev/null
++++ b/platform/generic/include/microchip/p64h/sbi-ecall-ipc.h
+@@ -0,0 +1,20 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * (c) 2022 Microchip Technology Inc.
++ *
++ *
++ *  Microchip P64H IPC ecalls
++ */
++#ifndef __SBI_ECALL_IPC__
++#define __SBI_ECALL_IPC__
++
++int sbi_ecall_ipc_probe(const struct sbi_trap_regs *regs, unsigned long *out_val, struct sbi_ecall_return *out_trap);
++
++int sbi_ecall_ipc_init(const struct sbi_trap_regs *regs, unsigned long *out_val, struct sbi_ecall_return *out_trap);
++
++int sbi_ecall_ipc_send_msg(const struct sbi_trap_regs *regs, unsigned long *out_val, struct sbi_ecall_return *out_trap);
++
++int sbi_ecall_ipc_msg_get(const struct sbi_trap_regs *regs, unsigned long *out_val, struct sbi_ecall_return *out_trap);
++
++#endif /* __SBI_ECALL_IPC__ */
+diff --git a/platform/generic/microchip/objects.mk b/platform/generic/microchip/objects.mk
+new file mode 100644
+index 0000000..4999564
+--- /dev/null
++++ b/platform/generic/microchip/objects.mk
+@@ -0,0 +1,16 @@
++#
++# SPDX-License-Identifier: MIT
++#
++# (c) 2022-2024 Microchip Technology Inc.
++
++carray-platform_override_modules-$(CONFIG_PLATFORM_MICROCHIP_P64H) += microchip_p64h
++platform-objs-$(CONFIG_PLATFORM_MICROCHIP_P64H) += microchip/p64h/platform.o
++platform-cflags-$(CONFIG_PLATFORM_MICROCHIP_P64H) += -I lib/utils/ipc
++# IPC driver for OpenSBI is built with different header files and h/w access macros
++#   when compared to bare metal build. Provide needed include paths and a compile-time define.
++platform-cflags-$(CONFIG_PLATFORM_MICROCHIP_P64H) += -DP64H_IPC_FOR_OPENSBI
++
++ifeq ($(CONFIG_P64H_ECALL_IPC),y)
++platform-objs-$(CONFIG_PLATFORM_MICROCHIP_P64H) += microchip/p64h/sbi-ecall-ipc.o
++endif
++platform-objs-y += microchip/p64h/sifive_csr_rw.o
+diff --git a/platform/generic/microchip/p64h/Kconfig b/platform/generic/microchip/p64h/Kconfig
+new file mode 100644
+index 0000000..9d89986
+--- /dev/null
++++ b/platform/generic/microchip/p64h/Kconfig
+@@ -0,0 +1,33 @@
++config PLATFORM_MICROCHIP_P64H
++     bool "P64H platform"
++
++if PLATFORM_MICROCHIP_P64H
++
++config P64H_ECALL
++     bool "SBI ecall support"
++
++config P64H_ECALL_IPC
++     bool "IPC ecall"
++     depends on P64H_ECALL
++     select FDT_IPC
++     select FDT_IPC_MICROCHIP_P64H
++     default n
++     help
++      Enable/disable IPC SBI ecall
++
++config P64H_SERIAL_FRACTIONAL_DIVISOR
++     bool "Serial fractional divisor support"
++     default n
++     help
++      Currently, QEMU doesn't support access to fractional divisor. Access to fractionnal divisor
++      register from QEMU generate a trap handler. This option is used to disable fractional
++      divisor register access when using QEMU.
++
++config P64H_FDT_TURBO_MODE
++     bool "FDT turbo mode"
++     default n
++     help
++      This is mode optimizes reading of device tree within libfdt. Some information are
++      cached and stored in lookup table in order to avoid useless lookup passes. This mode
++      is limited by the number of phandles (256) in the device tree.
++endif
+diff --git a/platform/generic/microchip/p64h/platform.c b/platform/generic/microchip/p64h/platform.c
+new file mode 100644
+index 0000000..582099e
+--- /dev/null
++++ b/platform/generic/microchip/p64h/platform.c
+@@ -0,0 +1,294 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * (c) 2023 Microchip Technology Inc.
++ *
++ */
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * Copyright (c) 2022 SiFive Corporation.
++ */
++
++#include <platform_override.h>
++#include <sbi/sbi_error.h>
++#include <sbi/sbi_console.h>
++#include <sbi_utils/fdt/fdt_helper.h>
++#include <sbi/sbi_ecall_interface.h>
++
++#include <sbi/sbi_cache.h>
++#include "sifive_csr_rw.h"
++#include <sbi/sbi_hsm.h>
++#include <sbi/sbi_scratch.h>
++#include <sbi/sbi_ecall.h>
++#include <sbi_utils/ipc/fdt_ipc.h>
++
++#ifdef CONFIG_P64H_ECALL
++#include <microchip/microchip_sbi_ecall.h>
++#include <microchip/p64h/p64h-sbi-ecall.h>
++#endif /* CONFIG_P64H_ECALL */
++
++#ifdef CONFIG_P64H_ECALL_IPC
++#include <microchip/p64h/sbi-ecall-ipc.h>
++#endif /* CONFIG_P64H_SBI_ECALL_IPC */
++
++#define SIFIVE_CHICKEN_CSR		0x7c1
++#define SIFIVE_HWPF_CSR			0x7c3
++#define SIFIVE_HWPF2_CSR		0x7c4
++
++static struct sbi_hsm_device sifive_hsm_dev;
++struct sifive_fpga_csrs {
++	unsigned long hwpf;
++	unsigned long hwpf2;
++	unsigned long chicken;
++};
++static struct sifive_fpga_csrs sifive_csrs[SBI_HARTMASK_MAX_BITS];
++static unsigned long mvien[SBI_HARTMASK_MAX_BITS];
++static unsigned long mvip[SBI_HARTMASK_MAX_BITS];
++#if __riscv_xlen == 32
++static unsigned long mvienh[SBI_HARTMASK_MAX_BITS];
++static unsigned long mviph[SBI_HARTMASK_MAX_BITS];
++static unsigned long mieh[SBI_HARTMASK_MAX_BITS];
++static unsigned long miph[SBI_HARTMASK_MAX_BITS];
++#endif
++
++/* Forward declaration */
++int p64h_sbi_ecall_microchip_register_extensions(void);
++
++
++static int sifive_sbi_cache_region(physical_addr_t pa, size_t size, int action)
++{
++	int ret;
++
++	switch(action) {
++		case SBI_CACHE_FLUSH:
++			ret = sbi_cache_flush(pa, size, SBI_CACHE_LAST_LEVEL);
++			break;
++		case SBI_CACHE_INVAL:
++			ret = sbi_cache_inval(pa, size, SBI_CACHE_LAST_LEVEL);
++			break;
++		case SBI_CACHE_CLEAN:
++			ret = sbi_cache_clean(pa, size, SBI_CACHE_LAST_LEVEL);
++			break;
++		default:
++			return SBI_ENOTSUPP;
++	}
++	return ret;
++}
++
++static int sifive_sbi_cache_all(int action)
++{
++	int ret;
++
++	switch(action) {
++		case SBI_CACHE_FLUSH:
++			ret = sbi_cache_flush_all(SBI_CACHE_LAST_LEVEL);
++			break;
++		case SBI_CACHE_INVAL:
++			ret = sbi_cache_inval_all(SBI_CACHE_LAST_LEVEL);
++			break;
++		case SBI_CACHE_CLEAN:
++			ret = sbi_cache_clean_all(SBI_CACHE_LAST_LEVEL);
++			break;
++		default:
++			return SBI_ENOTSUPP;
++	}
++	return ret;
++}
++
++
++static int p64h_early_init(bool cold_boot, const void *fdt, const struct fdt_match *match)
++{
++	unsigned int hartid = current_hartid();
++	struct sbi_scratch *scratch = sbi_scratch_thishart_ptr();
++
++	if (cold_boot) {
++		sbi_hsm_set_device(&sifive_hsm_dev);
++	} else {
++		csr_write(SIFIVE_CHICKEN_CSR, sifive_csrs[hartid].chicken);
++		if (sbi_hart_has_extension(scratch, SBI_HART_EXT_SMAIA)) {
++			csr_write(CSR_MVIEN, mvien[hartid]);
++#if __riscv_xlen == 32
++			csr_write(CSR_MVIP, mvip[hartid]);
++			csr_write(CSR_MVIENH, mvienh[hartid]);
++			csr_write(CSR_MVIPH, mviph[hartid]);
++			csr_write(CSR_MIEH, mieh[hartid]);
++			csr_write(CSR_MIPH, miph[hartid]);
++#endif
++		}
++	}
++
++	return 0;
++}
++
++static int p64h_final_init(bool cold_boot, void *fdt, const struct fdt_match *match)
++{
++
++	if (cold_boot)
++	{
++		fdt_ipc_init();
++		p64h_sbi_ecall_microchip_register_extensions();
++	}
++
++	return 0;
++}
++
++static void p64h_final_exit(const struct fdt_match *match)
++{
++	unsigned int hartid = current_hartid();
++	struct sbi_scratch *scratch = sbi_scratch_thishart_ptr();
++
++	sifive_csrs[hartid].chicken = csr_read(SIFIVE_CHICKEN_CSR);
++	if (sbi_hart_has_extension(scratch, SBI_HART_EXT_SMAIA)) {
++		mvien[hartid] = csr_read(CSR_MVIEN);
++		mvip[hartid] = csr_read(CSR_MVIP);
++#if __riscv_xlen == 32
++		mvienh[hartid] = csr_read(CSR_MVIENH);
++		mviph[hartid] = csr_read(CSR_MVIPH);
++		mieh[hartid] = csr_read(CSR_MIEH);
++		miph[hartid] = csr_read(CSR_MIPH);
++#endif
++	}
++}
++
++/*
++ * SBI ecall handler for Microchip vendor extension
++ */
++static int p64h_sbi_ecall_microchip_handler(unsigned long extid, unsigned long funcid,
++				    struct sbi_trap_regs *regs,
++				    struct sbi_ecall_return *out_trap)
++{
++	int result = 0;
++#ifdef CONFIG_P64H_ECALL_IPC
++	unsigned long out_value = 0;
++#endif
++
++	switch (funcid) {
++#ifdef CONFIG_P64H_ECALL_IPC
++	case SBI_EXT_IPC_PROBE:
++		result = sbi_ecall_ipc_probe(regs, &out_value, out_trap);
++		break;
++
++	case SBI_EXT_IPC_CH_INIT:
++		result = sbi_ecall_ipc_init(regs, &out_value, out_trap);
++		break;
++
++	case SBI_EXT_IPC_SEND:
++		result = sbi_ecall_ipc_send_msg(regs, &out_value, out_trap);
++		break;
++
++	case SBI_EXT_IPC_RECEIVE:
++		result = sbi_ecall_ipc_msg_get(regs, &out_value, out_trap);
++		break;
++#endif
++
++	default:
++		sbi_printf("%s: funcid %lx not supported\n", __func__, funcid);
++		result = SBI_ERR_NOT_SUPPORTED;
++
++	};
++
++	return result;
++
++}
++
++/* TODO: Verify if we are duplicating sifive code here.
++ * SBI ecall handler for SiFive vendor extension (mvendorid)
++ */
++#ifdef CONFIG_P64H_ECALL
++static int p64h_sbi_ecall_handler(long funcid,
++				   struct sbi_trap_regs *regs,
++				   struct sbi_ecall_return *ecall_ret,
++				   const struct fdt_match *match)
++{
++    int result = 0;
++
++    switch (funcid) {
++            /***********************/
++            /* ecall type : SiFive */
++            /***********************/
++    	case SIFIVE_ECALL_CACHE_REGION:
++    		result = sifive_sbi_cache_region(regs->a0, regs->a1, regs->a2);
++    		break;
++
++    	case SIFIVE_ECALL_CACHE_ALL:
++    		result = sifive_sbi_cache_all(regs->a0);
++    		break;
++
++    	case SIFIVE_ECALL_CSR_READ:
++			ecall_ret->value = sifive_csr_read(regs->a0);
++            result = SBI_OK;
++    		break;
++
++    	case SIFIVE_ECALL_CSR_WRITE:
++    		sifive_csr_write(regs->a0, regs->a1);
++            result = SBI_OK;
++    		break;
++
++    	/**********************/
++        /* ecall type : other */
++        /**********************/
++        case P64H_ECALL_OTHER_MSG0:
++            sbi_printf("########## %s: receive OTHER MSG0\n", __func__);
++            break;
++
++        /***********************/
++        /* ecall not supported */
++        /***********************/
++        default:
++            sbi_printf("%s: funcid %lx not supported\n", __func__, funcid);
++            result = SBI_ENOTSUPP;
++    };
++    return result;
++}
++#endif /* CONFIG_P64H_ECALL */
++
++// /*
++//  * Check vendor id function
++//   */
++// #ifdef CONFIG_P64H_ECALL
++// static int p64h_sbi_ecall_vendor_check(long extid, const struct fdt_match *match)
++// {
++//     return (SBI_EXT_SIFIVE == extid);
++// }
++// #endif /* CONFIG_P64H_ECALL */
++
++struct sbi_ecall_extension p64h_sbi_ecall_microchip_extension = {
++	.extid_start = SBI_EXT_MICROCHIP,
++	.extid_end = SBI_EXT_MICROCHIP,
++	.register_extensions = p64h_sbi_ecall_microchip_register_extensions,
++	.handle	= p64h_sbi_ecall_microchip_handler,
++};
++
++/**
++ * Register sbi ecall for Microchip vendor extension.
++ */
++int p64h_sbi_ecall_microchip_register_extensions(void)
++{
++	return sbi_ecall_register_extension(&p64h_sbi_ecall_microchip_extension);
++}
++
++static const struct fdt_match microchip_p64h_match[] = {
++    /* this has to be remmoved once all DTS are correctly updated maybe with compatible=microchip,p64h */
++    { .compatible = "sifive,p64h21-a00" },
++    { .compatible = "sifive-dev" },
++    { .compatible = "SiFive,FU700-dev" },
++    { .compatible = "fu700-dev" },
++     /* *************************************************************************************/
++
++	{ .compatible = "microchip,p64h" },
++    { .compatible = "riscv-virtio" }, /* used for qemu virt machine model */
++	{ },
++};
++
++const struct platform_override microchip_p64h = {
++	.match_table = microchip_p64h_match,
++	.early_init = p64h_early_init,
++	.final_init = p64h_final_init,
++	.final_exit = p64h_final_exit,
++#ifdef CONFIG_P64H_ECALL
++    // .vendor_ext_check = p64h_sbi_ecall_vendor_check,
++    .vendor_ext_provider = p64h_sbi_ecall_handler
++#endif /* CONFIG_P64H_ECALL_SUPPORT */
++};
++
+diff --git a/platform/generic/microchip/p64h/sbi-ecall-ipc.c b/platform/generic/microchip/p64h/sbi-ecall-ipc.c
+new file mode 100644
+index 0000000..65ca872
+--- /dev/null
++++ b/platform/generic/microchip/p64h/sbi-ecall-ipc.c
+@@ -0,0 +1,191 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * (c) 2022 Microchip Technology Inc.
++ *
++ *
++ *  Microchip P64h IPC ecalls
++ */
++
++/**
++ * @file
++ * @brief
++ * Handles received ecalls.
++ */
++
++#include <sbi/sbi_ecall.h>
++#include <sbi/sbi_ecall_interface.h>
++#include <sbi/sbi_console.h>
++#include <sbi/sbi_error.h>
++#include <sbi/sbi_trap.h>
++#include <sbi/sbi_string.h>
++#include <sbi_utils/ipc/fdt_ipc.h>
++#include <sbi_utils/ipc/fdt_ipc_microchip_p64h.h>
++#include "microchip/p64h_ipc.h"
++#include <microchip/p64h/sbi-ecall-ipc.h>
++
++#include "microchip/p64h_ipc0_regs.h"
++#include <microchip/microchip_sbi_ecall.h>
++
++#include <sbi/sbi_string.h>
++
++#define P64H_IPC_MSG_SIZE_MAX    (IPC0_REG_MSG_IN_INDEX_N_Size * sizeof(u32))
++#define P64H_IPC_CH_FREE	  	 (IPC0_REG_CHANNEL_STAT_BIT_CH_FREE_Msk)
++
++/**
++ * sbi_ecall_ipc_probe() - Probe IPC hardware
++ * @regs: Trap registers containing ecall arguments
++ * @out_val: Pointer to store sbi return 'value'
++ * @out_trap: Pointer to trap info structure
++ *
++ * Notes:
++ * - regs->a0: Pointer to mchp_ipc_probe struct.
++ *
++ * Return: SBI_SUCCESS if probe successful, error code otherwise
++ */
++int sbi_ecall_ipc_probe(const struct sbi_trap_regs *regs, unsigned long *out_val, struct sbi_ecall_return *out_trap)
++{
++	struct mchp_ipc_probe *probe = (struct mchp_ipc_probe *)regs->a0;
++
++	if (NULL == probe) {
++		return SBI_ERR_FAILED;
++	}
++
++	probe->hw_type = RESERVED2;
++	probe->num_channels = fdt_ipc_microchip_p64h_num_devices_get();
++
++	return SBI_SUCCESS;
++}
++
++/**
++ * sbi_ecall_ipc_init() - Initialize IPC channel and interrupts
++ * @regs: Trap registers containing ecall arguments
++ * @out_val: Pointer to store sbi return 'value'
++ * @out_trap: Pointer to trap info structure
++ *
++ * Notes:
++ * - regs->a0: IPC device id (chan-id).
++ * - regs->a1: Pointer to mchp_ipc_init struct.
++ *
++ * Return: SBI_SUCCESS on success, SBI_ERR_FAILED otherwise.
++ */
++int sbi_ecall_ipc_init(const struct sbi_trap_regs *regs, unsigned long *out_val, struct sbi_ecall_return *out_trap)
++{
++	const struct p64h_ipc_dev *ipc_dev;
++	uint64_t channel_id = regs->a0;
++	struct mchp_ipc_init *data = (struct mchp_ipc_init *)regs->a1;
++
++	fdt_ipc_microchip_p64h_dev_get(channel_id, &ipc_dev);
++
++	if (NULL == ipc_dev || NULL == data) {
++		return SBI_ERR_FAILED;
++	}
++
++	data->max_msg_size = P64H_IPC_MSG_SIZE_MAX;
++	p64h_ipc_channel_enable(ipc_dev, 1);
++	p64h_ipc_interrupt_enable(ipc_dev, 1);
++
++	return SBI_SUCCESS;
++}
++
++/**
++ * sbi_ecall_ipc_send_msg() - Handle SBI ecall for sending IPC message
++ * @regs: Trap registers containing ecall arguments
++ * @out_val: Pointer to store sbi return 'value'
++ * @out_trap: Pointer to trap info structure
++ *
++ * Notes:
++ * - regs->a0: IPC device id (chan-id).
++ * - regs->a1: Pointer to mchp_ipc_sbi_msg struct.
++ *
++ * Return: SBI_SUCCESS on success, SBI_ERR_FAILED otherwise.
++ */
++int sbi_ecall_ipc_send_msg(const struct sbi_trap_regs *regs, unsigned long *out_val, struct sbi_ecall_return *out_trap)
++{
++	const struct p64h_ipc_dev *ipc_dev;
++	uint64_t channel_id = regs->a0;
++	struct mchp_ipc_sbi_msg *msg = (struct mchp_ipc_sbi_msg *)regs->a1;
++
++	if (NULL == msg) {
++		return SBI_ERR_FAILED;
++	}
++
++	if (msg->size > P64H_IPC_MSG_SIZE_MAX) {
++		return SBI_ERR_FAILED;
++	}
++
++	fdt_ipc_microchip_p64h_dev_get(channel_id, &ipc_dev);
++
++	if (NULL == ipc_dev) {
++		return SBI_ERR_FAILED;
++	}
++
++	/* Send IPC message if channel is free */
++
++	if (p64h_ipc_status_get(ipc_dev) & P64H_IPC_CH_FREE) {
++		p64h_ipc_msg_send(ipc_dev, (const uint8_t*)msg->buf_addr, msg->size);
++	} else {
++		return SBI_ERR_FAILED;
++	}
++
++	return SBI_SUCCESS;
++}
++
++/**
++ * sbi_ecall_ipc_msg_get() - Handle SBI ecall for receiving IPC message
++ * @regs: Trap registers containing ecall arguments
++ * @out_val: Pointer to store sbi return 'value'
++ * @out_trap: Pointer to trap info structure
++ *
++ * Notes:
++ * - regs->a0: IPC device id (chan-id).
++ * - regs->a1: Pointer to the mailbox message.
++ *
++ * Return: SBI_SUCCESS on success, SBI_ERR_FAILED otherwise.
++ */
++int sbi_ecall_ipc_msg_get(const struct sbi_trap_regs *regs, unsigned long *out_val, struct sbi_ecall_return *out_trap)
++{
++	const struct p64h_ipc_dev *ipc_dev;
++	uint64_t channel_id = regs->a0;
++	struct mchp_ipc_sbi_msg *msg = (struct mchp_ipc_sbi_msg *)regs->a1;
++	struct mchp_ipc_sbi_rx_msg *msg_rx;
++
++	if (NULL == msg) {
++		return SBI_ERR_FAILED;
++	}
++
++	if (msg->size > P64H_IPC_MSG_SIZE_MAX) {
++		return SBI_ERR_FAILED;
++	}
++
++	fdt_ipc_microchip_p64h_dev_get(channel_id, &ipc_dev);
++
++	if (NULL == ipc_dev) {
++		return SBI_ERR_FAILED;
++	}
++
++	msg_rx = (struct mchp_ipc_sbi_rx_msg *)regs->a1;
++	msg_rx->msg.buf_addr = msg->buf_addr;
++	msg_rx->irq_type = 0;
++
++	/* Check if Message Present event is pending */
++
++	if (p64h_ipc_mp_check(ipc_dev)) {
++		msg_rx->irq_type |= IPC_MP_IRQ;
++		msg_rx->msg.size = p64h_ipc_msg_size_get(ipc_dev);
++		int result = p64h_ipc_msg_get(ipc_dev, (uint8_t*)msg_rx->msg.buf_addr, msg_rx->msg.size);
++		if (0 != result) {
++			return SBI_ERR_FAILED;
++		}
++		p64h_ipc_msg_clear(ipc_dev);
++	}
++
++	/* Check if Message Cleared event is pending */
++
++	if (p64h_ipc_mc_check(ipc_dev)) {
++		msg_rx->irq_type |= IPC_MC_IRQ;
++		p64h_ipc_clear_ack(ipc_dev);
++	}
++
++	return SBI_SUCCESS;
++}
+diff --git a/platform/generic/microchip/p64h/sifive_csr_rw.c b/platform/generic/microchip/p64h/sifive_csr_rw.c
+new file mode 100644
+index 0000000..a9c21bf
+--- /dev/null
++++ b/platform/generic/microchip/p64h/sifive_csr_rw.c
+@@ -0,0 +1,71 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * Copyright (c) 2022 SiFive Corporation.
++ */
++
++#include <sbi/sbi_console.h>
++#include "sifive_csr_rw.h"
++
++#define CSR_READ_ENCODE		0x2573
++#define CSR_WRITE_ENCODE	0x51073
++#define CSR_NUM_ADDR_OFFSET	20
++
++__attribute__ ((noinline)) __attribute__ ((section(".patches")))
++unsigned long get_csr(void)
++{
++	register unsigned long __ret;
++
++	__asm__ __volatile__(".option norelax\n\t"
++			     ".option norvc\n\t"
++			     "csr_r:\n\t"
++			     "csrr %0,0x0\n\t"
++			     : "=r"(__ret)
++	);
++
++	return __ret;
++}
++
++extern void csr_r(void);
++
++__attribute__ ((noinline)) __attribute__ ((section(".patches")))
++void set_csr(unsigned long csr_value)
++{
++	unsigned long __val = csr_value;
++
++	__asm__ __volatile__(".option norelax\n\t"
++			     ".option norvc\n\t"
++			     "csr_w:\n\t"
++			     "csrw 0x0,%0\n\t"
++			     :
++			     : "r"(__val)
++	);
++}
++
++extern void csr_w(void);
++
++unsigned long sifive_csr_read(unsigned long csr_index)
++{
++	unsigned long index = csr_index << CSR_NUM_ADDR_OFFSET;
++	unsigned long csr_ret = 0;
++	unsigned int *get_csr_offset = (unsigned int *)csr_r;
++
++	*get_csr_offset = CSR_READ_ENCODE | index;
++	// flush icache
++	__asm__ __volatile__("fence.i");
++	csr_ret = get_csr();
++
++	return csr_ret;
++}
++
++void sifive_csr_write(unsigned long csr_index, unsigned long csr_value)
++{
++	unsigned long index = csr_index << CSR_NUM_ADDR_OFFSET;
++	unsigned int *set_csr_offset = (unsigned int *)csr_w;
++
++	*set_csr_offset = CSR_WRITE_ENCODE | index;
++	// flush icache
++	__asm__ __volatile__("fence.i");
++	set_csr(csr_value);
++}
++
+diff --git a/platform/generic/microchip/p64h/sifive_csr_rw.h b/platform/generic/microchip/p64h/sifive_csr_rw.h
+new file mode 100644
+index 0000000..83d21f1
+--- /dev/null
++++ b/platform/generic/microchip/p64h/sifive_csr_rw.h
+@@ -0,0 +1,13 @@
++/*
++ ** SPDX-License-Identifier: BSD-2-Clause
++ **
++ ** Copyright (c) 2022 SiFive Corporation.
++ */
++
++#ifndef SIFIVE_CSR_RW
++#define SIFIVE_CSR_RW
++
++unsigned long sifive_csr_read(unsigned long csr_index);
++void sifive_csr_write(unsigned long csr_index, unsigned long csr_value);
++
++#endif //SIFIVE_CSR_RW
+diff --git a/platform/generic/sifive/Kconfig b/platform/generic/sifive/Kconfig
+new file mode 100644
+index 0000000..8a70f54
+--- /dev/null
++++ b/platform/generic/sifive/Kconfig
+@@ -0,0 +1,2 @@
++config PLATFORM_SIFIVE
++     bool "SiFive platform"
+diff --git a/platform/generic/sifive/sifive_csr_rw.c b/platform/generic/sifive/sifive_csr_rw.c
+new file mode 100644
+index 0000000..a9c21bf
+--- /dev/null
++++ b/platform/generic/sifive/sifive_csr_rw.c
+@@ -0,0 +1,71 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * Copyright (c) 2022 SiFive Corporation.
++ */
++
++#include <sbi/sbi_console.h>
++#include "sifive_csr_rw.h"
++
++#define CSR_READ_ENCODE		0x2573
++#define CSR_WRITE_ENCODE	0x51073
++#define CSR_NUM_ADDR_OFFSET	20
++
++__attribute__ ((noinline)) __attribute__ ((section(".patches")))
++unsigned long get_csr(void)
++{
++	register unsigned long __ret;
++
++	__asm__ __volatile__(".option norelax\n\t"
++			     ".option norvc\n\t"
++			     "csr_r:\n\t"
++			     "csrr %0,0x0\n\t"
++			     : "=r"(__ret)
++	);
++
++	return __ret;
++}
++
++extern void csr_r(void);
++
++__attribute__ ((noinline)) __attribute__ ((section(".patches")))
++void set_csr(unsigned long csr_value)
++{
++	unsigned long __val = csr_value;
++
++	__asm__ __volatile__(".option norelax\n\t"
++			     ".option norvc\n\t"
++			     "csr_w:\n\t"
++			     "csrw 0x0,%0\n\t"
++			     :
++			     : "r"(__val)
++	);
++}
++
++extern void csr_w(void);
++
++unsigned long sifive_csr_read(unsigned long csr_index)
++{
++	unsigned long index = csr_index << CSR_NUM_ADDR_OFFSET;
++	unsigned long csr_ret = 0;
++	unsigned int *get_csr_offset = (unsigned int *)csr_r;
++
++	*get_csr_offset = CSR_READ_ENCODE | index;
++	// flush icache
++	__asm__ __volatile__("fence.i");
++	csr_ret = get_csr();
++
++	return csr_ret;
++}
++
++void sifive_csr_write(unsigned long csr_index, unsigned long csr_value)
++{
++	unsigned long index = csr_index << CSR_NUM_ADDR_OFFSET;
++	unsigned int *set_csr_offset = (unsigned int *)csr_w;
++
++	*set_csr_offset = CSR_WRITE_ENCODE | index;
++	// flush icache
++	__asm__ __volatile__("fence.i");
++	set_csr(csr_value);
++}
++
+diff --git a/platform/generic/sifive/sifive_csr_rw.h b/platform/generic/sifive/sifive_csr_rw.h
+new file mode 100644
+index 0000000..83d21f1
+--- /dev/null
++++ b/platform/generic/sifive/sifive_csr_rw.h
+@@ -0,0 +1,13 @@
++/*
++ ** SPDX-License-Identifier: BSD-2-Clause
++ **
++ ** Copyright (c) 2022 SiFive Corporation.
++ */
++
++#ifndef SIFIVE_CSR_RW
++#define SIFIVE_CSR_RW
++
++unsigned long sifive_csr_read(unsigned long csr_index);
++void sifive_csr_write(unsigned long csr_index, unsigned long csr_value);
++
++#endif //SIFIVE_CSR_RW

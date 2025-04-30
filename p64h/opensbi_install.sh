@@ -83,7 +83,7 @@ install_local_artifacts() {
 : "${OPENSBI_LOCAL_DIR:=""}"
 : "${OPENSBI_FROM_SOURCE:=0}"
 : "${OPENSBI_SOURCE_DIR:="$(pwd)/opensbi"}"
-: "${OPENSBI_REPO:=pic64-hpsc-hx/opensbi}"
+: "${OPENSBI_REPO:=pic64-hpsc-hx/p64h-opensbi}"
 : "${OPENSBI_SOURCE_URL:="git@github.com:$OPENSBI_REPO.git"}"
 : "${OPENSBI_RELEASE_TAG:=p64h-v1.7.0_dev}"
 : "${OPENSBI_INSTALL_DIR:="$(pwd)/opensbi"}"

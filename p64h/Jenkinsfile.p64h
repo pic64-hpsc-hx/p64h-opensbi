@@ -1,0 +1,7 @@
+// (c) 2022 Microchip Technology Inc.
+// SPDX-License-Identifier: MIT
+
+// Library below is contained in https://bitbucket.microchip.com/projects/HPSC/repos/hpsc-jenkins-lib/browse
+@Library('hpsc-jenkins-lib@HPSC-4538-release-1.7.0') _
+
+pipelineP64hOpenSbi()

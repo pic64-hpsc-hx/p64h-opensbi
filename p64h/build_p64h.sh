@@ -1,0 +1,139 @@
+#!/bin/bash
+
+#----------------------------------------------------------------------------
+# Build script for p64h-openmpi
+#
+# (c) 2024 Microchip Technology Inc.
+# SPDX-License-Identifier: MIT
+#----------------------------------------------------------------------------
+
+set -e  # Exit immediately if a command exits with a non-zero status.
+
+SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
+TOP_DIR=$SCRIPT_DIR/..
+BUILD_DIR=$TOP_DIR/build
+PLATFORM_RISCV_XLEN=64
+
+TARGET="all"
+CONFIG=""
+CLEAN=0
+REAPPLY_PATCH=0
+REVERT_PATCHES=0
+EXIT_AFTER_REVERT=0
+
+RED="\e[31m"
+GREEN="\e[32m"
+YELLOW="\e[33m"
+ENDCOLOR="\e[0m"
+
+#
+# logging functions
+#
+log_info() {
+  echo -e "${GREEN}$@${ENDCOLOR}"
+}
+
+#
+# Apply patches
+#
+apply_patches() {
+  # Apply patches
+  if [ ! -f p64h/p64h_patches.txt ] || [ "$REAPPLY_PATCH" -eq 1 ]; then
+    patch -p1 -ft -i p64h/patches/*.patch || true
+    touch p64h/p64h_patches.txt
+  fi
+}
+
+#
+# Revert patches
+#
+revert_patches(){
+  git checkout lib/sbi/objects.mk lib/utils/Kconfig lib/utils/serial/uart8250.c platform/generic/Kconfig 	
+  rm -fr include/sbi/sbi_cache.h include/sbi_utils/ipc/ lib/sbi/sbi_cache.c lib/utils/ipc/ opensbi_1.6_p64h.patch p64h/p64h_patches.txt platform/generic/configs/p64h-defconfig platform/generic/configs/p64h-defconfig-hwemu platform/generic/include/microchip/ platform/generic/microchip/ platform/generic/sifive/Kconfig platform/generic/sifive/sifive_csr_rw.c platform/generic/sifive/sifive_csr_rw.h
+}
+
+usage(){
+    cat <<EOT
+    $0 [options]
+
+    Build OpenSBI for P64H target
+
+      -c             Clean the build directory, then rebuild
+      -C             Clean the build directory
+      -config        Defconfig to use
+      -patch         Apply or Re-Apply patches. to use after a rebase.
+      -target        Makefile.p64h target, default: 'all'
+      -j <n>/-j<n>   Use <n> threads (default: 8)
+      -h             Print this help message
+EOT
+
+}
+
+# parse cli args
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -c)
+      CLEAN=1
+      ;;
+    -C)
+      CLEAN=2
+      ;;
+    -config)
+      shift
+      CONFIG=$1
+      ;;
+    -patch)
+      REAPPLY_PATCH=1
+      ;;
+    -del-patch)
+      REVERT_PATCHES=1
+      ;;
+    -del-patch-only)
+      REVERT_PATCHES=1
+      EXIT_AFTER_REVERT=1
+      ;;      
+    -target)
+      shift
+      TARGET=$1
+      ;;
+    -h)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "unrecognized option: $1"
+      exit 1
+      ;;
+  esac
+  shift
+done
+
+if [ $REVERT_PATCHES -eq 1 ]; then
+  revert_patches
+  if [ $EXIT_AFTER_REVERT -eq 1 ]; then
+    exit 0
+  fi
+fi
+
+if [ $CLEAN -gt 0 ]; then
+  log_info "... cleaning build at ${BUILD_DIR}"
+  DEFCONFIG=p64h-defconfig
+  if [ "${CONFIG}" != "" ]; then
+    DEFCONFIG="p64h-defconfig-$CONFIG"
+  fi
+
+  if [ -e "platform/generic/configs/$DEFCONFIG" ]; then
+    make -f p64h/makefile.p64h clean
+
+    if [ "$CLEAN" -eq 2 ]; then
+      exit 0
+    fi
+  fi
+fi
+
+# Apply patches
+apply_patches
+
+. "$SCRIPT_DIR/env.rc"
+
+make -f p64h/makefile.p64h CONFIG=$CONFIG $TARGET

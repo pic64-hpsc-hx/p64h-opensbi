@@ -4,6 +4,7 @@
 # exceptions we need even begin with dot
 !.clang-format
 !.gitignore
+!.gitattributes
 !.github
 !.editorconfig
 
@@ -20,4 +21,3 @@ install/
 tags
 cscope*
 *~
-

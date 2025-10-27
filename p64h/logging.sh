@@ -1,0 +1,1 @@
+../install/share/tools/bin/logging.sh

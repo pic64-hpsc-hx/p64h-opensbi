@@ -22,7 +22,7 @@ FW_START_ADDR ?= 0x4000000000
 
 
 all:
-	$(MAKE) -j8 CROSS_COMPILE=riscv64-unknown-linux-gnu- PLATFORM=generic PLATFORM_DEFCONFIG=$(DEFCONFIG) FW_TEXT_START=$(FW_START_ADDR)
+	$(MAKE) -j1 CROSS_COMPILE=riscv64-unknown-linux-gnu- PLATFORM=generic PLATFORM_DEFCONFIG=$(DEFCONFIG) FW_TEXT_START=$(FW_START_ADDR) --debug
 
 menuconfig:
 	$(MAKE) -j8 CROSS_COMPILE=riscv64-unknown-linux-gnu- PLATFORM=generic PLATFORM_DEFCONFIG=$(DEFCONFIG) menuconfig

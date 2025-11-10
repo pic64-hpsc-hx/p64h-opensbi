@@ -9,7 +9,7 @@
 
 bin_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
 
-if [[ -e "$bin_dir"/install_gum.sh ]]; then
+if [ -z "$WIN_ENV" ] && [ -e "$bin_dir/install_gum.sh" ]; then
   . "$bin_dir"/install_gum.sh
 fi
 

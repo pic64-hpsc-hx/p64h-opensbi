@@ -2,7 +2,7 @@
 
 <!-- (c) 2025 Microchip Technology Inc. NOTE: this file is auto-generated. -->
 
-## p64h-opensbi New Features - 1.8.0 (2025.10)
+## p64h-opensbi New Features - 1.8.0 (2025.11)
 
 ### Summary
 
@@ -12,20 +12,24 @@
 - Applied patches specific to PIC64H (see `p64h/patches` directory)
 - Upgraded the toolchain to LLVM 21.1.0 and GCC 15.1.0
 
-### Build/Compile
+### Build Environment
 
 ####  4587 - Updated the common bash scripts under tools/bin
 
-- The common bash scripts found in tools/bin have been updated to ensure alignment across the multiple p64h repos.
+### P64H IPC support
+
+####  5034 - Upgraded OpenSBI to version 1.7 and added support for IPC on P64H Hardware 
+
+- Added ecall for interrupts check and status
 
 ### Toolchain
 
 ####  6655 - Upgraded the toolchain to LLVM 21.1.0 and GCC 15.1.0
 
-- The toolchain, `P64hTools-1.8.0-x86_64-linux`, is automatically installed through the build.sh script or can be downloaded from https://hpsc.microchip.com/downloads/P64hTools-1.8.0/ 
+- The toolchain, `P64hTools-1.8.0-x86_64-linux`, is automatically installed through the build.sh script or can be downloaded from https://www.microchip.com/en-us/products/microprocessors/64-bit-mpus/pic64-hpsc/toolchain 
 - If the toolchain is pre-installed, set the TOOLS_BASE_DIR environment variable to the pre-installed directory before running the build.sh script.
 
-## p64h-opensbi Bug Fixes - 1.8.0 (2025.10)
+## p64h-opensbi Bug Fixes - 1.8.0 (2025.11)
 
 ### Misc. Updates
 

@@ -1,0 +1,17 @@
+#!/bin/bash
+#----------------------------------------------------------------------------
+#
+# p64h-eigen local dependency file.
+#
+# (c) 2025 Microchip Technology Inc.
+# SPDX-License-Identifier: MIT
+#----------------------------------------------------------------------------
+
+jenkins_url=http://bby-cbu-swbuild01.eng.microchip.com:8080/job/hpsc/job
+
+# p64h-share
+export SHARE_INSTALL_DIR=$INSTALL_DIR/share
+export SHARE_BRANCH=HPSC-6652-release-1.8.0
+export SHARE_BUILD_NUM=lastSuccessfulBuild
+export SHARE_JOB=$jenkins_url/p64h-share
+export SHARE_VAR_FILE=p64h_share_build_vars.txt

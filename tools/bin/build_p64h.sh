@@ -10,7 +10,7 @@
 set -e  # Exit immediately if a command exits with a non-zero status.
 
 SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
-TOP_DIR=$SCRIPT_DIR/..
+TOP_DIR=$SCRIPT_DIR/../..
 BUILD_DIR=$TOP_DIR/build
 PLATFORM_RISCV_XLEN=64
 
@@ -21,17 +21,17 @@ REAPPLY_PATCH=0
 REVERT_PATCHES=0
 EXIT_AFTER_REVERT=0
 
-RED="\e[31m"
-GREEN="\e[32m"
-YELLOW="\e[33m"
-ENDCOLOR="\e[0m"
+if [[ -e "$SCRIPT_DIR"/p64h_share.sh ]]; then
+  echo "Sourcing p64h_share.sh"
+	"$SCRIPT_DIR"/p64h_share.sh
+fi
 
-#
-# logging functions
-#
-log_info() {
-  echo -e "${GREEN}$@${ENDCOLOR}"
-}
+. "$SCRIPT_DIR"/env.rc
+. "$SCRIPT_DIR"/logging.sh
+
+# source toolchain
+. "$SCRIPT_DIR"/source_toolchain.sh linux
+
 
 #
 # Apply patches
@@ -133,7 +133,5 @@ fi
 
 # Apply patches
 apply_patches
-
-. "$SCRIPT_DIR/env.rc"
 
 make -f p64h/makefile.p64h CONFIG=$CONFIG $TARGET

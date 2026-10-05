@@ -53,6 +53,16 @@ log_verbose_info() {
   fi
 }
 
+log_and_run() {
+  log_info "Executing: $*"
+  "$@"
+  local status=$?
+  if [ $status -ne 0 ]; then
+    log_error "Failed Executing: $*"
+  fi
+  return $status
+}
+
 #
 # Function to log critical messages with a prompt
 #

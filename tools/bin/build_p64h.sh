@@ -20,10 +20,11 @@ CLEAN=0
 REAPPLY_PATCH=0
 REVERT_PATCHES=0
 EXIT_AFTER_REVERT=0
+GEN_OBJ_DUMP=1
 
 if [[ -e "$SCRIPT_DIR"/p64h_share.sh ]]; then
   echo "Sourcing p64h_share.sh"
-	"$SCRIPT_DIR"/p64h_share.sh
+  "$SCRIPT_DIR"/p64h_share.sh
 fi
 
 . "$SCRIPT_DIR"/env.rc
@@ -31,6 +32,10 @@ fi
 
 # source toolchain
 . "$SCRIPT_DIR"/source_toolchain.sh linux
+
+# default objdump/nm to the toolchain that was just sourced above,
+# so the disassembly/symbol dump matches the toolchain used to build fw_dynamic/fw_jump
+OBJDUMP=${OBJDUMP:-${CROSS_COMPILE}objdump}
 
 
 #
@@ -42,6 +47,31 @@ apply_patches() {
     patch -p1 -ft -i p64h/patches/*.patch || true
     touch p64h/p64h_patches.txt
   fi
+}
+
+#
+# Generate disassembly listing for fw_dynamic.elf, fw_jump.elf
+#
+# Parameters:
+#   $1 - firmware name, e.g. fw_dynamic or fw_jump
+#
+dump_debug_symbol() {
+  local fw_name="$1"
+  local fw_elf="$BUILD_DIR/platform/generic/firmware/$fw_name.elf"
+  local fw_lst="$BUILD_DIR/platform/generic/firmware/$fw_name.lst"
+
+  if [ ! -f "$fw_elf" ]; then
+    log_error "ERROR: objdump for $fw_name not found: $fw_elf"
+    return
+  fi
+
+  if [ ! -x "$OBJDUMP" ]; then
+    log_error "ERROR: objdump not found or not executable: $OBJDUMP"
+    exit 1
+  fi
+
+  log_info "... generating disassembly listing: $fw_lst"
+  "$OBJDUMP" -D -S "$fw_elf" > "$fw_lst"
 }
 
 #
@@ -64,6 +94,10 @@ usage(){
       -patch         Apply or Re-Apply patches. to use after a rebase.
       -target        Makefile.p64h target, default: 'all'
       -j <n>/-j<n>   Use <n> threads (default: 8)
+      -objdump       Generate .lst disassembly listing for fw_dynamic/fw_jump
+                     after build (uses \$OBJDUMP if set, else the sourced 
+                     toolchain's objdump). Enabled by default.
+      -no-objdump    Skip generating fw_dynamic/fw_jump .lst files
       -h             Print this help message
 EOT
 
@@ -95,6 +129,12 @@ while [ $# -gt 0 ]; do
     -target)
       shift
       TARGET=$1
+      ;;
+    -objdump)
+      GEN_OBJ_DUMP=1
+      ;;
+    -no-objdump)
+      GEN_OBJ_DUMP=0
       ;;
     -h)
       usage
@@ -135,3 +175,8 @@ fi
 apply_patches
 
 make -f p64h/makefile.p64h CONFIG=$CONFIG $TARGET
+
+if [ "$GEN_OBJ_DUMP" -eq 1 ]; then
+  dump_debug_symbol fw_dynamic
+  dump_debug_symbol fw_jump
+fi

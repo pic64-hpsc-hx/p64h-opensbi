@@ -10599,10 +10599,10 @@ index 0000000..9d89986
 +endif
 diff --git a/platform/generic/microchip/p64h/p64h.c b/platform/generic/microchip/p64h/p64h.c
 new file mode 100644
-index 0000000..a46841a
+index 0000000..3cf9f68
 --- /dev/null
 +++ b/platform/generic/microchip/p64h/p64h.c
-@@ -0,0 +1,302 @@
+@@ -0,0 +1,373 @@
 +/*
 + * SPDX-License-Identifier: MIT
 + *
@@ -10610,6 +10610,7 @@ index 0000000..a46841a
 + *
 + */
 +
++#include <libfdt.h>
 +#include <platform_override.h>
 +#include <sbi/sbi_error.h>
 +#include <sbi/sbi_console.h>
@@ -10638,12 +10639,72 @@ index 0000000..a46841a
 +#define SIFIVE_HWPF_CSR			0x7c3
 +#define SIFIVE_HWPF2_CSR		0x7c4
 +
++/*
++To save the local_irq configuration per hart.
++ */
++static unsigned long p64h_local_irq_mask[SBI_HARTMASK_MAX_BITS];
++
++/**
++ * Get the p64h_local_irq_mask from params interrupts/cpu-handle in timer/wdg node.
++ */
++static int p64h_local_irq_collect(const void *fdt, int nodeoff,
++				   const struct fdt_match *match)
++{
++	const fdt32_t *val;
++	int len, i, cpu_off;
++	u32 hartid;
++
++	val = fdt_getprop(fdt, nodeoff, "cpu-handle", &len);
++	if (!val || len < (int)sizeof(fdt32_t)) {
++		return SBI_ENOENT;
++	}
++
++	cpu_off = fdt_node_offset_by_phandle(fdt, fdt32_to_cpu(*val));
++	if (cpu_off < 0) {
++		return cpu_off;
++	}
++
++	if (fdt_parse_hart_id(fdt, cpu_off, &hartid)) {
++		return SBI_EINVAL;
++	}
++	if (hartid >= SBI_HARTMASK_MAX_BITS) {
++		return SBI_EINVAL;
++	}
++
++	val = fdt_getprop(fdt, nodeoff, "interrupts", &len);
++	if (!val) {
++		return SBI_ENOENT;
++	}
++
++	for (i = 0; i < len / (int)sizeof(fdt32_t); i++) {
++		u32 irq = fdt32_to_cpu(val[i]);
++		if (irq < 64) {
++			p64h_local_irq_mask[hartid] |= _UL(1) << irq;
++		}
++	}
++
++	return 0;
++}
++
++static const struct fdt_match p64h_local_irq_match[] = {
++	{ .compatible = "microchip,p64h-timer-clocksource" },
++	{ .compatible = "microchip,p64h-timer-clockevent" },
++	{ .compatible = "microchip,p64h-wdt" },
++	{ },
++};
++
++static const struct fdt_driver fdt_p64h_local_irq = {
++	.match_table = p64h_local_irq_match,
++	.init        = p64h_local_irq_collect,
++};
++
 +extern const struct fdt_driver fdt_ipc_microchip_p64h;
 +
 +static const struct fdt_driver *const microchip_p64h_final_init_drivers[] = {
 +	#ifdef CONFIG_FDT_IPC_MICROCHIP_P64H
 +	&fdt_ipc_microchip_p64h,
 +	#endif
++	&fdt_p64h_local_irq,
 +	NULL
 +};
 +
@@ -10742,6 +10803,16 @@ index 0000000..a46841a
 +		if (rc)
 +			sbi_printf("%s: failed to initialized microchip p64h drivers\n",
 +				   __func__);
++	}
++
++	/*
++	 * To configure MIE/MIDELEG when init.
++	 */
++	unsigned int hartid = current_hartid();
++
++	if (hartid < SBI_HARTMASK_MAX_BITS) {
++		csr_set(CSR_MIE, p64h_local_irq_mask[hartid]);
++		csr_set(CSR_MIDELEG, p64h_local_irq_mask[hartid]);
 +	}
 +
 +	return generic_final_init(cold_boot);
@@ -10910,7 +10981,7 @@ new file mode 100644
 index 0000000..6ddb276
 --- /dev/null
 +++ b/platform/generic/microchip/p64h/sbi-ecall-ipc.c
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,261 @@
 +/*
 + * SPDX-License-Identifier: MIT
 + *
@@ -11112,9 +11183,19 @@ index 0000000..6ddb276
 +	msg_rx->msg.buf_addr = msg->buf_addr;
 +	msg_rx->irq_type = 0;
 +
++	/*
++	 * Latch and clear the pending interrupt bits in one shot.
++	 * CHANNEL_INTR_I is rising-edge latched and write-1-to-clear, so it
++	 * stays asserted until it is explicitly acknowledged.
++	 * Clear up front rather than after the message has been drained, so an
++	 * event that arrives while we are in here re-latches and is reported on
++	 * the next call instead of being dropped.
++	 */
++	uint32_t pending = p64h_ipc_intr_i_get_clear(ipc_dev);
++
 +	/* Check if Message Present event is pending */
 +
-+	if (p64h_ipc_mp_check(ipc_dev)) {
++	if (pending & IPC0_REG_CHANNEL_INTR_I_BIT_MESSAGE_PRESENT_I_Msk) {
 +		msg_rx->irq_type |= IPC_MP_IRQ;
 +		msg_rx->msg.size = p64h_ipc_msg_size_get(ipc_dev);
 +		msg->size = msg_rx->msg.size;
@@ -11127,7 +11208,7 @@ index 0000000..6ddb276
 +
 +	/* Check if Message Cleared event is pending */
 +
-+	if (p64h_ipc_mc_check(ipc_dev)) {
++	if (pending & IPC0_REG_CHANNEL_INTR_I_BIT_MESSAGE_CLEARED_I_Msk) {
 +		msg_rx->irq_type |= IPC_MC_IRQ;
 +		p64h_ipc_clear_ack(ipc_dev);
 +	}

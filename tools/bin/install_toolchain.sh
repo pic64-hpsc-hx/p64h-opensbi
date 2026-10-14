@@ -215,7 +215,7 @@ select_source() {
     sha256_url="$github_release_url/$sha256_file_name"
     ;;
   mchp)
-    local base_url="https://www.microchip.com/content/dam/mchp/documents/MPU64/ProductDocuments/SoftwareTools/pic64-hpsc-hx"
+    local base_url="https://ww1.microchip.com/downloads/aemDocuments/documents/MPU64/ProductDocuments/SoftwareTools/pic64-hpsc-hx"
     local toolchain_folder
     if [[ "$toolchain_type" == "linux" ]] || [[ "$toolchain_type" == "metal" ]]; then
       toolchain_folder="llvm-gcc-toolchain"

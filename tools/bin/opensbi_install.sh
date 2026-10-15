@@ -342,6 +342,11 @@ clone_repository() {
   [[ -z "$branch" ]] && clone_usage && log_error "ERROR: branch is undefined. Please provide a branch to clone from." && exit 1
   if [[ -e "$directory/.stamp_cloned" ]]; then
     log_info "... Using cloned repository from $repository at $directory"
+    log_info "... Updating repository to latest $branch"
+    pushd "$directory" >/dev/null
+    git fetch origin "$branch" -q
+    git reset --hard "origin/$branch" -q
+    popd >/dev/null
     return
   fi
   log_info "... Cloning $repository to $directory"
@@ -457,7 +462,7 @@ download_artifact() {
   download_github_file "$install_dir" "$tag" "$file_name" "$repo"
 
   log_info "... Extracting installed file $install_dir/$file_name"
-  tar -C "$install_dir" --strip-components="$strip" -zxf "$install_dir/$file_name"
+  tar -C "$install_dir" --strip-components="$strip" -xf "$install_dir/$file_name"
   rm -f "$install_dir/$file_name"
 
   # Mark installation as complete
@@ -516,7 +521,7 @@ download_github_source_archive() {
   log_info "... Installing source archive $file_name from $repo"
   download_file "$install_dir/$file_name" "$repo/$file_name" "... Unable to download source archive '$file_name' from '$repo'".
   log_info "... Extracting installed source archive '$file_name' at $install_dir"
-  tar -C "$install_dir" --strip-components="$strip" -zxf "$install_dir/$file_name"
+  tar -C "$install_dir" --strip-components="$strip" -xf "$install_dir/$file_name"
   rm -f "$install_dir/$file_name"
 
   # Mark installation as complete
@@ -797,7 +802,7 @@ install_local_artifacts() {
 : "${OPENSBI_SOURCE_DIR:="$(pwd)/opensbi"}"
 : "${OPENSBI_REPO:=pic64-hpsc-hx/p64h-opensbi}"
 : "${OPENSBI_SOURCE_URL:="git@github.com:$OPENSBI_REPO.git"}"
-: "${OPENSBI_RELEASE_TAG:=p64h-v1.8.0}"
+: "${OPENSBI_RELEASE_TAG:=p64h-v2.3.0}"
 : "${OPENSBI_INSTALL_DIR:="$(pwd)/opensbi"}"
 : "${OPENSBI_ARTIFACT:="p64h_opensbi_qemu.tar.gz"}"
 

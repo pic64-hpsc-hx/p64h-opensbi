@@ -1,0 +1,1 @@
+../../install/share/tools/bin/check_os_version.sh

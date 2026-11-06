@@ -1,0 +1,39 @@
+# (c) 2022 Microchip Technology Inc.
+# SPDX-License-Identifier: MIT
+
+# This file is created by Microchip to build the opensbi component for the p64h
+
+.PHONY: all clean run
+
+OPENSBI_VERSION_MAJOR=`grep "define OPENSBI_VERSION_MAJOR" $(include_dir)/sbi/sbi_version.h | sed 's/.*MAJOR.*\([0-9][0-9]*\)/\1/'`
+OPENSBI_VERSION_MINOR=`grep "define OPENSBI_VERSION_MINOR" $(include_dir)/sbi/sbi_version.h | sed 's/.*MINOR.*\([0-9][0-9]*\)/\1/'`
+OPENSBI_VERSION_GIT=$(shell if [ -d $(src_dir)/.git ]; then git describe 2> /dev/null; fi)
+
+ifndef CONFIG
+DEFCONFIG=p64h-defconfig
+else
+DEFCONFIG=p64h-defconfig-$(CONFIG)
+endif
+
+# If you want to change the address, just overload it by passing the new definition in the command line
+# for example => make -f makefile.p64h FW_START_ADDR=0x80000000
+FW_START_ADDR ?= 0x4000000000
+
+
+
+all:
+	$(MAKE) -j1 CROSS_COMPILE=riscv64-unknown-linux-gnu- PLATFORM=generic PLATFORM_DEFCONFIG=$(DEFCONFIG) FW_TEXT_START=$(FW_START_ADDR) --debug
+
+menuconfig:
+	$(MAKE) -j8 CROSS_COMPILE=riscv64-unknown-linux-gnu- PLATFORM=generic PLATFORM_DEFCONFIG=$(DEFCONFIG) menuconfig
+
+savedefconfig:
+	$(MAKE) -j8 CROSS_COMPILE=riscv64-unknown-linux-gnu- PLATFORM=generic PLATFORM_DEFCONFIG=$(DEFCONFIG) savedefconfig
+
+run: all
+	$(MAKE) PLATFORM=generic PLATFORM_DEFCONFIG=$(DEFCONFIG) run
+
+clean:
+	$(MAKE) PLATFORM=generic PLATFORM_DEFCONFIG=$(DEFCONFIG) clean
+	rm -rf build
+

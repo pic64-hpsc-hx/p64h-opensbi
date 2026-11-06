@@ -1,0 +1,1 @@
+../install/share/tools/bin/source_toolchain.sh

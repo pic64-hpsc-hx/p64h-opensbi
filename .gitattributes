@@ -1,0 +1,17 @@
+# The rules by which the pattern matches paths are the same as in .gitignore files (see gitignore[5]), with a few exceptions:
+#   - negative patterns are forbidden
+#   - patterns that match a directory do not recursively match paths inside that directory
+#     (so using the trailing-slash path/ syntax is pointless in an attributes file; use path/** instead)
+# Reference: https://git-scm.com/docs/gitattributes
+#
+# To test out changes to this file; can you run the command below:
+# > git archive --prefix=hpsc-release/ --worktree-attributes HEAD > ../hpsc-release.tar
+
+# Directories (please keep sorted alphabetically)
+
+# Files (please keep sorted alphabetically)
+.gitattributes export-ignore
+/tools/bin/dependencies_*.rc export-ignore
+/tools/bin/*_local.* export-ignore
+/tools/bin/p64h_share.sh export-ignore
+/p64h/*_local.* export-ignore

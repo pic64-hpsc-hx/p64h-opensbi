@@ -9,6 +9,7 @@
 
 #include <sbi/riscv_asm.h>
 #include <sbi/riscv_io.h>
+#include <sbi/sbi_bitops.h>
 #include <sbi/sbi_console.h>
 #include <sbi/sbi_domain.h>
 #include <sbi_utils/serial/uart8250.h>
@@ -38,6 +39,9 @@
 #define UART_LSR_OE		0x02	/* Overrun error indicator */
 #define UART_LSR_DR		0x01	/* Receiver data ready */
 #define UART_LSR_BRK_ERROR_BITS	0x1E	/* BI, FE, PE, OE bits */
+
+/* DesignWare APB UART: 32-bit register at a fixed byte offset */
+#define DW_UART_DLF		0xc0	/* Divisor Latch Fraction */
 
 /* The XScale PXA UARTs define these bits */
 #define UART_IER_DMAE		0x80	/* DMA Requests Enable */
@@ -104,10 +108,28 @@ static struct sbi_console_device uart8250_console = {
 	.console_getc = uart8250_getc
 };
 
+/*
+ * The DesignWare APB UART can be synthesized with a Divisor Latch
+ * Fraction register. Probe its width the same way Linux does: write
+ * all ones, read back, then restore. A width of 0 means no DLF.
+ */
+static u32 uart8250_dlf_width(struct uart8250_device *dev)
+{
+	u32 old, val;
+
+	old = readl(dev->base + DW_UART_DLF);
+	writel(~0U, dev->base + DW_UART_DLF);
+	val = readl(dev->base + DW_UART_DLF);
+	writel(old, dev->base + DW_UART_DLF);
+
+	return val ? sbi_fls(val) + 1 : 0;
+}
+
 void uart8250_device_init(struct uart8250_device *dev, unsigned long base,
 			  u32 in_freq, u32 baudrate, u32 reg_shift,
 			  u32 reg_width, u32 reg_offset, u32 caps)
 {
+	u32 dlf_width = 0, dlf = 0;
 	u16 bdiv = 0;
 
 	dev->base      = (volatile char *)base + reg_offset;
@@ -116,7 +138,27 @@ void uart8250_device_init(struct uart8250_device *dev, unsigned long base,
 	dev->in_freq   = in_freq;
 	dev->baudrate  = baudrate;
 
-	if (dev->baudrate) {
+	if ((caps & UART_CAP_DLF) && dev->in_freq && dev->baudrate)
+		dlf_width = uart8250_dlf_width(dev);
+
+	if (dlf_width) {
+		/*
+		 * divisor = in_freq / (16 * baudrate), split into an
+		 * integer part (DLL/DLM) and a fraction of 2^dlf_width
+		 * (DLF), rounded to nearest.
+		 */
+		u64 base_baud = 16ULL * dev->baudrate;
+		u64 rem = dev->in_freq % base_baud;
+		u64 frac = ((rem << dlf_width) + base_baud / 2) / base_baud;
+
+		bdiv = dev->in_freq / base_baud;
+		if (frac >> dlf_width) {
+			/* Fraction rounded up to a whole step */
+			bdiv++;
+			frac = 0;
+		}
+		dlf = frac;
+	} else if (dev->baudrate) {
 		bdiv = (dev->in_freq + 8 * dev->baudrate) /
 		       (16 * dev->baudrate);
 	}
@@ -133,6 +175,10 @@ void uart8250_device_init(struct uart8250_device *dev, unsigned long base,
 		/* Set divisor high byte */
 		set_reg(dev, UART_DLM_OFFSET, (bdiv >> 8) & 0xff);
 	}
+
+	if (dlf_width && bdiv)
+		/* Set divisor fraction */
+		writel(dlf, dev->base + DW_UART_DLF);
 
 	/* 8 bits, no parity, one stop bit */
 	set_reg(dev, UART_LCR_OFFSET, 0x03);

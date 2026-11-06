@@ -13,6 +13,7 @@
 #include <sbi/sbi_types.h>
 
 #define UART_CAP_UUE	BIT(0)	/* Check UUE capability for XScale PXA UARTs */
+#define UART_CAP_DLF	BIT(1)	/* DesignWare fractional divisor (DLF) */
 
 struct uart8250_device {
 	volatile char *base;

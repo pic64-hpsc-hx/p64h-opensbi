@@ -6,11 +6,75 @@
  * Microchip PIC64-HPSC platform override.
  */
 
+#include <libfdt.h>
 #include <platform_override.h>
+#include <sbi_utils/fdt/fdt_helper.h>
+
+/*
+ * Linux makes the cold boot hart its boot CPU, and only the boot CPU
+ * riscv,cpu-intc gets an IRQ domain. The DT routes the PIC64-HPSC
+ * tile-local interrupts to the first enabled core, so that core has to
+ * be the cold boot hart. Without a constraint the first hart to reach
+ * sbi_init() wins the lottery.
+ *
+ * The "cold-boot-harts" property of /chosen/opensbi-config, when present,
+ * keeps precedence. It is not used on its own because it is a fixed list:
+ * with the listed CPU disabled in DT, no hart would be allowed to boot.
+ */
+static u32 p64h_coldboot_hartid = -1U;
+
+static bool p64h_has_cold_boot_harts(const void *fdt)
+{
+	int chosen, config;
+
+	chosen = fdt_path_offset(fdt, "/chosen");
+	if (chosen < 0)
+		return false;
+
+	config = fdt_node_offset_by_compatible(fdt, chosen, "opensbi,config");
+	if (config < 0)
+		return false;
+
+	return !!fdt_getprop(fdt, config, "cold-boot-harts", NULL);
+}
+
+static void p64h_coldboot_hart_init(const void *fdt)
+{
+	int cpus, cpu;
+	u32 hartid;
+
+	if (p64h_has_cold_boot_harts(fdt))
+		return;
+
+	cpus = fdt_path_offset(fdt, "/cpus");
+	if (cpus < 0)
+		return;
+
+	fdt_for_each_subnode(cpu, fdt, cpus) {
+		if (fdt_parse_hart_id(fdt, cpu, &hartid))
+			continue;
+		if (!fdt_node_is_enabled(fdt, cpu))
+			continue;
+		p64h_coldboot_hartid = hartid;
+		return;
+	}
+}
+
+static bool p64h_cold_boot_allowed(u32 hartid)
+{
+	if (p64h_coldboot_hartid != -1U)
+		return hartid == p64h_coldboot_hartid;
+
+	return generic_cold_boot_allowed(hartid);
+}
 
 static int p64h_platform_init(const void *fdt, int nodeoff,
 			      const struct fdt_match *match)
 {
+	p64h_coldboot_hart_init(fdt);
+
+	generic_platform_ops.cold_boot_allowed = p64h_cold_boot_allowed;
+
 	return 0;
 }
 

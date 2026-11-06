@@ -6,3 +6,15 @@ config PLATFORM_MICROCHIP_P64H
 	help
 	  Platform override for the Microchip PIC64-HPSC SoC, matched on
 	  the "microchip,p64h-dev" root compatible.
+
+config MICROCHIP_P64H_IPC_SBI
+	bool "Microchip PIC64-HPSC IPC SBI extension"
+	depends on PLATFORM_MICROCHIP_P64H
+	select FDT_MAILBOX
+	select FDT_MAILBOX_P64H_IPC
+	default y
+	help
+	  Microchip SBI vendor extension (EID 0x09000029) giving S-mode
+	  software access to the PIC64-HPSC IPC channels: probe, channel
+	  init, send, receive and status. Used by the Linux driver
+	  drivers/mailbox/mailbox-mchp-ipc-sbi.c.

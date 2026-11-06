@@ -11,7 +11,11 @@
 #include <sbi/riscv_asm.h>
 #include <sbi/riscv_encoding.h>
 #include <sbi/sbi_bitops.h>
+#include <sbi/sbi_console.h>
+#include <sbi_utils/fdt/fdt_driver.h>
 #include <sbi_utils/fdt/fdt_helper.h>
+#include <sbi_utils/mailbox/p64h_ipc.h>
+#include <microchip/p64h_sbi.h>
 
 /*
  * The PIC64-HPSC timers and watchdogs can raise tile-local interrupts:
@@ -21,8 +25,35 @@
  */
 #define P64H_LOCAL_IRQ_MASK	(GENMASK_ULL(31, 24) | GENMASK_ULL(63, 48))
 
+#ifdef CONFIG_MICROCHIP_P64H_IPC_SBI
+static const struct fdt_driver *const p64h_ipc_drivers[] = {
+	&fdt_mailbox_p64h_ipc.driver,
+	NULL
+};
+
+static void p64h_ipc_sbi_init(void)
+{
+	int rc;
+
+	rc = fdt_driver_init_all(fdt_get_address(), p64h_ipc_drivers);
+	if (rc)
+		sbi_printf("%s: IPC channel probe failed (error %d)\n",
+			   __func__, rc);
+
+	rc = p64h_sbi_ipc_register();
+	if (rc)
+		sbi_printf("%s: IPC SBI extension not registered (error %d)\n",
+			   __func__, rc);
+}
+#else
+static void p64h_ipc_sbi_init(void) { }
+#endif
+
 static int p64h_final_init(bool cold_boot)
 {
+	if (cold_boot)
+		p64h_ipc_sbi_init();
+
 	csr_set(CSR_MIDELEG, P64H_LOCAL_IRQ_MASK);
 
 	return generic_final_init(cold_boot);

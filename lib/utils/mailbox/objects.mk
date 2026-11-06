@@ -16,3 +16,6 @@ libsbiutils-objs-$(CONFIG_RPMI_MAILBOX) += mailbox/rpmi_mailbox.o
 
 carray-fdt_mailbox_drivers-$(CONFIG_FDT_MAILBOX_RPMI_SHMEM) += fdt_mailbox_rpmi_shmem
 libsbiutils-objs-$(CONFIG_FDT_MAILBOX_RPMI_SHMEM) += mailbox/fdt_mailbox_rpmi_shmem.o
+
+carray-fdt_mailbox_drivers-$(CONFIG_FDT_MAILBOX_P64H_IPC) += fdt_mailbox_p64h_ipc
+libsbiutils-objs-$(CONFIG_FDT_MAILBOX_P64H_IPC) += mailbox/fdt_mailbox_p64h_ipc.o

@@ -24,6 +24,15 @@ config FDT_MAILBOX_RPMI_SHMEM
 	depends on RPMI_MAILBOX
 	default n
 
+config FDT_MAILBOX_P64H_IPC
+	bool "Microchip PIC64-HPSC IPC Mailbox Controller"
+	default n
+	help
+	  Driver for the Inter-Processor Communication (IPC) block of the
+	  Microchip PIC64-HPSC. Each "microchip,p64h-ipc" DT node is one
+	  channel, registered as a single-channel mailbox controller, used
+	  to exchange messages with the System Controller.
+
 endif
 
 endmenu

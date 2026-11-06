@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+
+config PLATFORM_MICROCHIP_P64H
+	bool "Microchip PIC64-HPSC support"
+	default n
+	help
+	  Platform override for the Microchip PIC64-HPSC SoC, matched on
+	  the "microchip,p64h-dev" root compatible.

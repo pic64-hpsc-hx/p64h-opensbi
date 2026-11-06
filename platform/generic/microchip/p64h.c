@@ -8,7 +8,25 @@
 
 #include <libfdt.h>
 #include <platform_override.h>
+#include <sbi/riscv_asm.h>
+#include <sbi/riscv_encoding.h>
+#include <sbi/sbi_bitops.h>
 #include <sbi_utils/fdt/fdt_helper.h>
+
+/*
+ * The PIC64-HPSC timers and watchdogs can raise tile-local interrupts:
+ * LEIP0-7 (bits 24-31) and LEIP8-23 (bits 48-63). OpenSBI only delegates
+ * the standard S-mode interrupts, so delegate these ones to S-mode on every
+ * hart. S-mode enables them in sie.
+ */
+#define P64H_LOCAL_IRQ_MASK	(GENMASK_ULL(31, 24) | GENMASK_ULL(63, 48))
+
+static int p64h_final_init(bool cold_boot)
+{
+	csr_set(CSR_MIDELEG, P64H_LOCAL_IRQ_MASK);
+
+	return generic_final_init(cold_boot);
+}
 
 /*
  * Linux makes the cold boot hart its boot CPU, and only the boot CPU
@@ -74,6 +92,7 @@ static int p64h_platform_init(const void *fdt, int nodeoff,
 	p64h_coldboot_hart_init(fdt);
 
 	generic_platform_ops.cold_boot_allowed = p64h_cold_boot_allowed;
+	generic_platform_ops.final_init = p64h_final_init;
 
 	return 0;
 }

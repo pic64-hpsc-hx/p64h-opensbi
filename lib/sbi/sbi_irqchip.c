@@ -440,6 +440,11 @@ struct sbi_irqchip_device *sbi_irqchip_find_device(u32 id)
 	return NULL;
 }
 
+unsigned long sbi_irqchip_hwirq_heap_size(u32 num_hwirq)
+{
+	return sizeof(struct sbi_irqchip_hwirq_data) * num_hwirq;
+}
+
 int sbi_irqchip_add_device(struct sbi_irqchip_device *chip)
 {
 	struct sbi_irqchip_hart_data *hd;

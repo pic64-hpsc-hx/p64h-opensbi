@@ -13,6 +13,7 @@
 #include <sbi/sbi_bitops.h>
 #include <sbi/sbi_hartmask.h>
 #include <sbi/sbi_heap.h>
+#include <sbi/sbi_irqchip.h>
 #include <sbi/sbi_platform.h>
 #include <sbi/sbi_string.h>
 #include <sbi/sbi_system.h>
@@ -33,7 +34,36 @@
 /* List of platform override modules generated at compile time */
 extern const struct fdt_driver *const platform_override_modules[];
 
-static u32 fw_platform_calculate_heap_size(u32 hart_count)
+static u32 fw_platform_irqchip_heap_size(const void *fdt)
+{
+	static const char *const num_props[] = {
+		"riscv,num-ids", "riscv,num-sources", "riscv,ndev",
+	};
+	const fdt32_t *val;
+	u32 i, heap_size = 0;
+	int noff = -1, len;
+
+	/*
+	 * Upper bound of the hardware interrupt tables allocated by
+	 * sbi_irqchip_add_device(): count every interrupt controller
+	 * node, even the ones not used by OpenSBI.
+	 */
+	while ((noff = fdt_node_offset_by_prop_value(fdt, noff,
+				"interrupt-controller", NULL, 0)) >= 0) {
+		for (i = 0; i < array_size(num_props); i++) {
+			val = fdt_getprop(fdt, noff, num_props[i], &len);
+			if (val && len >= sizeof(*val)) {
+				heap_size += sbi_irqchip_hwirq_heap_size(
+						fdt32_to_cpu(*val) + 1);
+				break;
+			}
+		}
+	}
+
+	return heap_size;
+}
+
+static u32 fw_platform_calculate_heap_size(const void *fdt, u32 hart_count)
 {
 	u32 heap_size;
 
@@ -41,6 +71,9 @@ static u32 fw_platform_calculate_heap_size(u32 hart_count)
 
 	/* For TLB fifo */
 	heap_size += SBI_TLB_INFO_SIZE * (hart_count) * (hart_count);
+
+	/* For irqchip hardware interrupt tables */
+	heap_size += fw_platform_irqchip_heap_size(fdt);
 
 	return BIT_ALIGN(heap_size, HEAP_BASE_ALIGN);
 }
@@ -64,7 +97,7 @@ static u32 fw_platform_get_heap_size(const void *fdt, u32 hart_count)
 		return BIT_ALIGN(fdt32_to_cpu(*val), HEAP_BASE_ALIGN);
 
 default_config:
-	return fw_platform_calculate_heap_size(hart_count);
+	return fw_platform_calculate_heap_size(fdt, hart_count);
 }
 
 extern struct sbi_platform platform;

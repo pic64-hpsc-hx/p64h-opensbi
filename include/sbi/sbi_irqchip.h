@@ -153,6 +153,9 @@ struct sbi_irqchip_device *sbi_irqchip_find_device_by_caps(unsigned long caps,
 /** Find an irqchip device based on unique ID */
 struct sbi_irqchip_device *sbi_irqchip_find_device(u32 id);
 
+/** Heap space used by the hardware interrupt table of an irqchip device */
+unsigned long sbi_irqchip_hwirq_heap_size(u32 num_hwirq);
+
 /** Register an irqchip device to receive callbacks */
 int sbi_irqchip_add_device(struct sbi_irqchip_device *chip);
 

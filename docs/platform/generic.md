@@ -41,6 +41,7 @@ RISC-V Platforms Using Generic Platform
 ---------------------------------------
 
 * **Andes AE350 Platform** (*[andes-ae350.md]*)
+* **Microchip PIC64-HPSC Platform** (*[microchip-p64h.md]*)
 * **QEMU RISC-V Virt Machine** (*[qemu_virt.md]*)
 * **Renesas RZ/Five SoC** (*[renesas-rzfive.md]*)
 * **Shakti C-class SoC Platform** (*[shakti_cclass.md]*)
@@ -52,6 +53,7 @@ RISC-V Platforms Using Generic Platform
 * **Ariane FPGA SoC** (*[fpga-ariane.md]*)
 
 [andes-ae350.md]: andes-ae350.md
+[microchip-p64h.md]: microchip-p64h.md
 [qemu_virt.md]: qemu_virt.md
 [renesas-rzfive.md]: renesas-rzfive.md
 [shakti_cclass.md]: shakti_cclass.md

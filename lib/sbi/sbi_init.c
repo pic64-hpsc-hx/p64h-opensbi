@@ -89,6 +89,7 @@ static void sbi_boot_print_general(struct sbi_scratch *scratch)
 	/* Platform details */
 	sbi_printf("Platform Name               : %s\n",
 		   sbi_platform_name(plat));
+	sbi_platform_print_details(plat);
 	sbi_platform_get_features_str(plat, str, sizeof(str));
 	sbi_printf("Platform Features           : %s\n", str);
 	sbi_printf("Platform HART Count         : %u\n",

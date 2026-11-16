@@ -161,6 +161,9 @@ struct sbi_platform_operations {
 	/** platform specific Smrnmi NMI handler.
 	 *  Returns SBI_SUCCESS on success, error code if NMI cannot be handled. */
 	int (*rnmi_handler)(struct sbi_trap_context *tcntx);
+
+	/** Print platform specific details in the boot prints */
+	void (*print_details)(void);
 };
 
 /** Platform default per-HART stack size for exception/interrupt handling */
@@ -427,6 +430,17 @@ static inline int sbi_platform_final_init(const struct sbi_platform *plat,
 	if (plat && sbi_platform_ops(plat)->final_init)
 		return sbi_platform_ops(plat)->final_init(cold_boot);
 	return 0;
+}
+
+/**
+ * Print platform specific details in the boot prints
+ *
+ * @param plat pointer to struct sbi_platform
+ */
+static inline void sbi_platform_print_details(const struct sbi_platform *plat)
+{
+	if (plat && sbi_platform_ops(plat)->print_details)
+		sbi_platform_ops(plat)->print_details();
 }
 
 /**

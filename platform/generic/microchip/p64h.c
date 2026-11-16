@@ -15,6 +15,7 @@
 #include <sbi_utils/fdt/fdt_driver.h>
 #include <sbi_utils/fdt/fdt_helper.h>
 #include <sbi_utils/mailbox/p64h_ipc.h>
+#include <sbi_utils/p64h-rpmi/p64h_rpmi.h>
 #include <microchip/p64h_sbi.h>
 
 /*
@@ -51,8 +52,13 @@ static void p64h_ipc_sbi_init(void) { }
 
 static int p64h_final_init(bool cold_boot)
 {
-	if (cold_boot)
+	if (cold_boot) {
 		p64h_ipc_sbi_init();
+
+		/* RPMI is optional: without it, the version shows "---" */
+		if (!p64h_rpmi_init(fdt_get_address()))
+			p64h_rpmi_sysc_version_init();
+	}
 
 	csr_set(CSR_MIDELEG, P64H_LOCAL_IRQ_MASK);
 
@@ -109,6 +115,17 @@ static void p64h_coldboot_hart_init(const void *fdt)
 	}
 }
 
+static void p64h_print_details(void)
+{
+	u32 major, minor, patch;
+
+	if (p64h_rpmi_sysc_version(&major, &minor, &patch))
+		sbi_printf("Platform RPMI Version       : ---\n");
+	else
+		sbi_printf("Platform RPMI Version       : v%u.%u.%u\n",
+			   major, minor, patch);
+}
+
 static bool p64h_cold_boot_allowed(u32 hartid)
 {
 	if (p64h_coldboot_hartid != -1U)
@@ -124,6 +141,7 @@ static int p64h_platform_init(const void *fdt, int nodeoff,
 
 	generic_platform_ops.cold_boot_allowed = p64h_cold_boot_allowed;
 	generic_platform_ops.final_init = p64h_final_init;
+	generic_platform_ops.print_details = p64h_print_details;
 
 	return 0;
 }

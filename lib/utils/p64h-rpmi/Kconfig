@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+
+menu "Microchip PIC64-HPSC RPMI Support"
+	depends on PLATFORM_MICROCHIP_P64H
+
+config P64H_RPMI
+	bool "Microchip PIC64-HPSC SysC RPMI client"
+	default n
+	help
+	  Client of the RPMI services of the PIC64-HPSC system controller
+	  (SysC), over the M-mode RPMI shared memory channel of the AppC
+	  partition, in polling mode. The channel is described by the
+	  "microchip,pic64hpsc-rpmi-m" DT node. At boot, OpenSBI reads
+	  the SysC firmware version and shows it after the platform name.
+
+endmenu

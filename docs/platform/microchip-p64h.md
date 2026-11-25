@@ -20,6 +20,8 @@ Platform Options
 * **CONFIG_MICROCHIP_P64H_IPC_SBI**: the IPC SBI vendor extension
   described below, enabled by default with the platform. It selects
   **CONFIG_FDT_MAILBOX_P64H_IPC**, the driver of the IPC channels.
+* **CONFIG_P64H_RPMI**: the client of the SysC RPMI services, described
+  below.
 
 Building Microchip PIC64-HPSC Platform
 --------------------------------------
@@ -134,5 +136,36 @@ Return values:
 * **SBI_ERR_NOT_SUPPORTED** for an unknown FID.
 * **SBI_ERR_FAILED** for any other error (unknown channel, invalid size,
   busy channel).
+
+SysC RPMI Client
+----------------
+
+OpenSBI reads the System Controller (SysC) firmware version over RPMI,
+on the M-mode RPMI channel of its AppC partition, and shows it after the
+platform name:
+
+    Platform RPMI Version       : v2.3.0
+
+Without the DT node below, or without CONFIG_P64H_RPMI, the line shows
+`---`.
+
+M-mode RPMI channel node (the SysC sets up the shared memory):
+
+	p64h_sysc_rpmi_0x441ede80000: p64h_sysc_rpmi@0x441ede80000 {
+		compatible = "microchip,pic64hpsc-rpmi-m";
+		reg = <0x441 0xede80000 0x0 0x80000>;
+	};
+
+The client has two parts:
+
+* `lib/utils/p64h-rpmi/p64h_rpmi_shmem.c`: the shared memory transport.
+  It checks the channel layout published by the SysC and sends one
+  request at a time, polling for the response (`p64h_rpmi_request()`).
+* `lib/utils/p64h-rpmi/p64h_rpmi_services.c`: the SysC services used by
+  OpenSBI, for now SYSTEM GET_INFO.
+
+OpenSBI only needs a few SysC services, so they are written on top of
+`p64h_rpmi_request()`. A request and its response must each fit in one
+queue slot.
 
 [fw_dynamic.md]: ../firmware/fw_dynamic.md

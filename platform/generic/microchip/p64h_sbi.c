@@ -6,6 +6,9 @@
  * Microchip SBI vendor extension: IPC function group, used by the Linux
  * driver drivers/mailbox/mailbox-mchp-ipc-sbi.c to exchange messages with
  * the System Controller through the PIC64-HPSC IPC channels.
+ *
+ * PIC64-HPSC SBI extension: boot status function group, used to report
+ * the AppC boot stages.
  */
 
 #include <sbi/riscv_asm.h>
@@ -17,8 +20,10 @@
 #include <sbi/sbi_string.h>
 #include <sbi/sbi_trap.h>
 #include <sbi_utils/mailbox/p64h_ipc.h>
+#include <microchip/p64h_boot_stat.h>
 #include <microchip/p64h_sbi.h>
 
+#ifdef CONFIG_MICROCHIP_P64H_IPC_SBI
 /*
  * Every pointer passed by the caller must lie in memory its domain can
  * access with the requested permissions, from the mode it called from;
@@ -179,9 +184,8 @@ static int p64h_sbi_ipc_status(struct p64h_ipc_chan *chan,
 	return p64h_sbi_copy_to(addr, &status, sizeof(status));
 }
 
-static int p64h_sbi_handler(unsigned long extid, unsigned long funcid,
-			    struct sbi_trap_regs *regs,
-			    struct sbi_ecall_return *out)
+static int p64h_sbi_ipc_handler(unsigned long funcid,
+				struct sbi_trap_regs *regs)
 {
 	struct p64h_ipc_chan *chan;
 
@@ -207,18 +211,66 @@ static int p64h_sbi_handler(unsigned long extid, unsigned long funcid,
 	}
 }
 
-static struct sbi_ecall_extension p64h_sbi_ext = {
+static bool p64h_sbi_ipc_available(void)
+{
+	return p64h_ipc_num_channels() != 0;
+}
+#else
+static int p64h_sbi_ipc_handler(unsigned long funcid,
+				struct sbi_trap_regs *regs)
+{
+	return SBI_ERR_NOT_SUPPORTED;
+}
+
+static bool p64h_sbi_ipc_available(void)
+{
+	return false;
+}
+#endif
+
+static int p64h_sbi_mchp_handler(unsigned long extid, unsigned long funcid,
+				 struct sbi_trap_regs *regs,
+				 struct sbi_ecall_return *out)
+{
+	return p64h_sbi_ipc_handler(funcid, regs);
+}
+
+static struct sbi_ecall_extension p64h_sbi_mchp_ext = {
 	.name		= "mchp",
 	.extid_start	= SBI_EXT_MICROCHIP,
 	.extid_end	= SBI_EXT_MICROCHIP,
-	.handle		= p64h_sbi_handler,
+	.handle		= p64h_sbi_mchp_handler,
 };
 
-int p64h_sbi_ipc_register(void)
+static int p64h_sbi_p64h_handler(unsigned long extid, unsigned long funcid,
+				 struct sbi_trap_regs *regs,
+				 struct sbi_ecall_return *out)
 {
-	/* Nothing to offer when the DT describes no IPC channel */
-	if (!p64h_ipc_num_channels())
-		return 0;
+	if (funcid != SBI_EXT_P64H_BOOT_STATUS_SET)
+		return SBI_ERR_NOT_SUPPORTED;
 
-	return sbi_ecall_register_extension(&p64h_sbi_ext);
+	return p64h_boot_stat_set_stage(regs->a0);
+}
+
+static struct sbi_ecall_extension p64h_sbi_p64h_ext = {
+	.name		= "p64h",
+	.extid_start	= SBI_EXT_P64H,
+	.extid_end	= SBI_EXT_P64H,
+	.handle		= p64h_sbi_p64h_handler,
+};
+
+int p64h_sbi_register(void)
+{
+	int rc;
+
+	if (p64h_sbi_ipc_available()) {
+		rc = sbi_ecall_register_extension(&p64h_sbi_mchp_ext);
+		if (rc)
+			return rc;
+	}
+
+	if (p64h_boot_stat_enabled())
+		return sbi_ecall_register_extension(&p64h_sbi_p64h_ext);
+
+	return 0;
 }

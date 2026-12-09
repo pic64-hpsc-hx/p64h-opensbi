@@ -7,9 +7,13 @@ config PLATFORM_MICROCHIP_P64H
 	  Platform override for the Microchip PIC64-HPSC SoC, matched on
 	  the "microchip,p64h-dev" root compatible.
 
+config MICROCHIP_P64H_SBI
+	bool
+
 config MICROCHIP_P64H_IPC_SBI
 	bool "Microchip PIC64-HPSC IPC SBI extension"
 	depends on PLATFORM_MICROCHIP_P64H
+	select MICROCHIP_P64H_SBI
 	select FDT_MAILBOX
 	select FDT_MAILBOX_P64H_IPC
 	default y
@@ -18,3 +22,15 @@ config MICROCHIP_P64H_IPC_SBI
 	  software access to the PIC64-HPSC IPC channels: probe, channel
 	  init, send, receive and status. Used by the Linux driver
 	  drivers/mailbox/mailbox-mchp-ipc-sbi.c.
+
+config MICROCHIP_P64H_BOOT_STAT
+	bool "Microchip PIC64-HPSC AppC boot status"
+	depends on PLATFORM_MICROCHIP_P64H
+	select MICROCHIP_P64H_SBI
+	default y
+	help
+	  Report the AppC boot progress in the APP_STAT registers, using
+	  the codes of the "microchip,pic64hpsc-boot-stat" DT node: each
+	  hart sets its MMODE code just before it enters the next stage,
+	  and S-mode software sets the stage codes with the BOOT_STATUS_SET
+	  function (FID 0x300) of the Microchip SBI vendor extension.

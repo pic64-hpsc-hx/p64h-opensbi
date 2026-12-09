@@ -12,10 +12,12 @@
 #include <sbi/riscv_encoding.h>
 #include <sbi/sbi_bitops.h>
 #include <sbi/sbi_console.h>
+#include <sbi/sbi_scratch.h>
 #include <sbi_utils/fdt/fdt_driver.h>
 #include <sbi_utils/fdt/fdt_helper.h>
 #include <sbi_utils/mailbox/p64h_ipc.h>
 #include <sbi_utils/p64h-rpmi/p64h_rpmi.h>
+#include <microchip/p64h_boot_stat.h>
 #include <microchip/p64h_sbi.h>
 
 /*
@@ -32,7 +34,7 @@ static const struct fdt_driver *const p64h_ipc_drivers[] = {
 	NULL
 };
 
-static void p64h_ipc_sbi_init(void)
+static void p64h_ipc_init(void)
 {
 	int rc;
 
@@ -40,10 +42,21 @@ static void p64h_ipc_sbi_init(void)
 	if (rc)
 		sbi_printf("%s: IPC channel probe failed (error %d)\n",
 			   __func__, rc);
+}
+#else
+static inline void p64h_ipc_init(void) { }
+#endif
 
-	rc = p64h_sbi_ipc_register();
+#ifdef CONFIG_MICROCHIP_P64H_SBI
+static void p64h_ipc_sbi_init(void)
+{
+	int rc;
+
+	p64h_ipc_init();
+
+	rc = p64h_sbi_register();
 	if (rc)
-		sbi_printf("%s: IPC SBI extension not registered (error %d)\n",
+		sbi_printf("%s: SBI extension not registered (error %d)\n",
 			   __func__, rc);
 }
 #else
@@ -53,6 +66,8 @@ static void p64h_ipc_sbi_init(void) { }
 static int p64h_final_init(bool cold_boot)
 {
 	if (cold_boot) {
+		/* Before the SBI extension, which is registered for boot stat too */
+		p64h_boot_stat_init(fdt_get_address());
 		p64h_ipc_sbi_init();
 
 		/* RPMI is optional: without it, the version shows "---" */
@@ -134,6 +149,11 @@ static bool p64h_cold_boot_allowed(u32 hartid)
 	return generic_cold_boot_allowed(hartid);
 }
 
+static void p64h_boot_completed(void)
+{
+	p64h_boot_stat_mmode_completed(current_hartindex());
+}
+
 static int p64h_platform_init(const void *fdt, int nodeoff,
 			      const struct fdt_match *match)
 {
@@ -142,6 +162,7 @@ static int p64h_platform_init(const void *fdt, int nodeoff,
 	generic_platform_ops.cold_boot_allowed = p64h_cold_boot_allowed;
 	generic_platform_ops.final_init = p64h_final_init;
 	generic_platform_ops.print_details = p64h_print_details;
+	generic_platform_ops.boot_completed = p64h_boot_completed;
 
 	return 0;
 }

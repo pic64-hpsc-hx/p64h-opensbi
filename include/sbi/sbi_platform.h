@@ -164,6 +164,9 @@ struct sbi_platform_operations {
 
 	/** Print platform specific details in the boot prints */
 	void (*print_details)(void);
+
+	/** Platform hook run just before the current HART enters the next stage */
+	void (*boot_completed)(void);
 };
 
 /** Platform default per-HART stack size for exception/interrupt handling */
@@ -441,6 +444,17 @@ static inline void sbi_platform_print_details(const struct sbi_platform *plat)
 {
 	if (plat && sbi_platform_ops(plat)->print_details)
 		sbi_platform_ops(plat)->print_details();
+}
+
+/**
+ * Notify the platform that the current HART is about to enter the next stage
+ *
+ * @param plat pointer to struct sbi_platform
+ */
+static inline void sbi_platform_boot_completed(const struct sbi_platform *plat)
+{
+	if (plat && sbi_platform_ops(plat)->boot_completed)
+		sbi_platform_ops(plat)->boot_completed();
 }
 
 /**

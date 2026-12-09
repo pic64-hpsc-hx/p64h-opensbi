@@ -20,6 +20,8 @@ Platform Options
 * **CONFIG_MICROCHIP_P64H_IPC_SBI**: the IPC SBI vendor extension
   described below, enabled by default with the platform. It selects
   **CONFIG_FDT_MAILBOX_P64H_IPC**, the driver of the IPC channels.
+* **CONFIG_MICROCHIP_P64H_BOOT_STAT**: the AppC boot status described
+  below, enabled by default with the platform.
 * **CONFIG_P64H_RPMI**: the client of the SysC RPMI services, described
   below.
 
@@ -72,8 +74,8 @@ IPC SBI Extension
 
 The Microchip SBI vendor extension (EID **0x09000029**) gives S-mode
 software access to the IPC channels. It is registered only when the DT
-describes at least one "microchip,p64h-ipc" node. It is used by the
-Linux driver drivers/mailbox/mailbox-mchp-ipc-sbi.c.
+describes at least one "microchip,p64h-ipc" node.
+It is used by the Linux driver drivers/mailbox/mailbox-mchp-ipc-sbi.c.
 
 | FID   | Name     | a0          | a1                            |
 |-------|----------|-------------|-------------------------------|
@@ -136,6 +138,65 @@ Return values:
 * **SBI_ERR_NOT_SUPPORTED** for an unknown FID.
 * **SBI_ERR_FAILED** for any other error (unknown channel, invalid size,
   busy channel).
+
+Boot Status
+-----------
+
+OpenSBI is the only writer of the APP_STAT registers of its AppC
+partition, which report the boot progress to the System Controller. It
+uses the codes of the boot status node (one per partition DTB):
+
+```
+	boot_stat {
+		compatible = "microchip,pic64hpsc-boot-stat";
+		/* core 0 low and high, then core 1 low and high */
+		reg = <...>, <...>, <...>, <...>;
+		microchip,mmode-boot-completed-codes = <0 16>;
+		microchip,stage-boot-completed-codes = <1 2 3>;
+		microchip,stage-boot-completed-code-names =
+			"bootloader", "supervisor", "user";
+	};
+```
+
+* **reg**: one 0x1000 entry per APP_STAT register, the low then the high
+  register of each of consecutive cores, starting at the core of the
+  first enabled hart. At most 16 entries (8 cores).
+* **microchip,mmode-boot-completed-codes**: entry *k* is the code of
+  hart index *k*, in the order of the enabled harts under /cpus. Each
+  hart sets its code just before it enters the next stage, on cold and
+  warm boot. The core of the first entry is the first core of *reg*.
+* **microchip,stage-boot-completed-codes** and
+  **microchip,stage-boot-completed-code-names**: 1 to 4 codes and their
+  stage names, each one of "bootloader", "hypervisor", "supervisor" and
+  "user". A stage code is set once for the partition.
+
+A code *c* is bit *c % 8* of APP_STAT[*c / 8*]: core *n* has the low
+register APP_STAT[*2n*] and the high register APP_STAT[*2n + 1*].
+Every code must be in a register of *reg*.
+
+Without the node, or without both code properties, boot status is
+disabled. Stage codes without MMODE codes, a count mismatch between the
+stage codes and names, an unknown or repeated name, an empty or odd
+*reg*, a *reg* of more than 16 entries, a *reg* entry whose size is not
+0x1000 or a code outside the registers of *reg* make the node invalid:
+OpenSBI prints a message and disables boot status.
+
+S-mode software sets a stage code with the BOOT_STATUS_SET function of
+the PIC64-HPSC SBI extension (EID **0x08503634**), which is registered
+only when boot status is enabled. It is a PIC64-HPSC extension in the
+SBI experimental EID space (0x08000000-0x08FFFFFF), which has no
+allocation rules.
+
+| FID   | Name            | a0                                               |
+|-------|-----------------|--------------------------------------------------|
+| 0x0   | BOOT_STATUS_SET | 0 bootloader, 1 hypervisor, 2 supervisor, 3 user |
+
+Return values:
+
+* **SBI_SUCCESS** on success.
+* **SBI_ERR_INVALID_PARAM** if a0 is not a stage.
+* **SBI_ERR_NOT_SUPPORTED** if boot status is disabled or if the stage
+  is not listed in the node.
 
 SysC RPMI Client
 ----------------

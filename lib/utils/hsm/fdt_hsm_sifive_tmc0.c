@@ -268,6 +268,14 @@ static int sifive_tmc0_stop(void)
 {
 	unsigned long mie = csr_read(CSR_MIE);
 	int rc;
+
+	/*
+	 * The HSM device is shared by all harts, but only the harts bound to
+	 * a TMC can be power gated. Let the others wait in the WFI loop.
+	 */
+	if (!tmc0_ptr_get(sbi_scratch_thishart_ptr()))
+		return SBI_ENOTSUPP;
+
 	/* Set IPI as wake up source */
 	csr_set(CSR_MIE, MIP_MEIP | MIP_MSIP);
 

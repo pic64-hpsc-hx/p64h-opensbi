@@ -229,4 +229,54 @@ OpenSBI only needs a few SysC services, so they are written on top of
 `p64h_rpmi_request()`. A request and its response must each fit in one
 queue slot.
 
+`p64h_rpmi_request_rc()` is `p64h_rpmi_request()` returning the RPMI
+and SysC return codes of the response instead of an error, for callers
+which forward them. It retries transfer errors of the SysC (a request
+lost before the SysC executed it: rpmi_rc from -65535 to -65533) up to
+50 times, all within one overall deadline of `P64H_RPMI_TIMEOUT_MS`
+(10 s) taken at entry. It is used at boot only: SYSTEM GET_INFO is sent
+once, even though both the MDIO MPXY probe and the platform final init
+ask for the version, so a SysC which does not answer costs one wait; a
+failure is logged on the console. With the MDIO MPXY channel, the MPXY
+probe comes first, so that wait is taken in the probe, on the cold-boot
+hart: a SysC which does not answer delays the boot by up to 10 s there.
+
+A request can also be posted with `p64h_rpmi_post()`, which returns
+without waiting: it makes one attempt, and returns `SBI_ENOSPC` when
+the request queue is full. Its response is collected with
+`p64h_rpmi_poll()`, which never waits: it returns `P64H_RPMI_PENDING`
+until the response arrives, or `SBI_ETIMEDOUT` once
+`P64H_RPMI_POST_TIMEOUT_MS` (1 s) has passed since the post. Only one
+request can be outstanding: another request, posted or not, drops the
+response of an outstanding post. The post state belongs to its single
+caller, the MDIO MPXY channel. `p64h_rpmi_poll()` returns transfer
+errors without retrying them. A transfer error acknowledgment matches
+the request only if it has the token of the request, or token 0 (sent
+by the SysC when the request header was corrupt).
+
+The MDIO MPXY channel (`microchip,p64h-rpmi-mpxy-mdio`) only uses posts,
+so that OpenSBI never waits for the SysC in M-mode:
+
+* A send with response of an MDIO service (MDC_CFG, READ, WRITE,
+  MMD_READ, MMD_READ_INC, MMD_WRITE) is refused with `SBI_ENOTSUPP`.
+* A send without response of an MDIO service posts the request. Any
+  post failure, a full request queue included, returns `SBI_EIO`, which
+  S-mode sees as `SBI_ERR_IO`: the MPXY layer passes only timeouts and
+  I/O errors through, and reports any other error as `SBI_ERR_FAILED`.
+* GET_RESP finds the outstanding post by its service only, so the
+  S-mode client must send one request at a time on the channel and
+  collect its response before the next one (the Linux driver holds one
+  lock per channel for this).
+* A send with response of message 0xFF (GET_RESP) polls the response
+  of the post, and returns `{rpmi_rc, p64h_rc}` and the service data.
+  `{RPMI_ERR_BUSY, 0xFFFF0001}` means the response is pending, and
+  `{RPMI_ERR_NO_DATA, 0xFFFF0002}` that no post is outstanding for that
+  service. The SysC never returns these p64h_rc values.
+* On a transfer error, GET_RESP posts the same request again, up to 3
+  times and only before the deadline of the first post, and reports it
+  as pending meanwhile. After that, the transfer error is returned.
+* The channel advertises a send and completion timeout of 1 s
+  (`P64H_RPMI_POST_TIMEOUT_MS`): every MDIO access ends with a result
+  or an error within it.
+
 [fw_dynamic.md]: ../firmware/fw_dynamic.md

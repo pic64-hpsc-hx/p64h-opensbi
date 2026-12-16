@@ -12,6 +12,7 @@
  * p64h_rpmi.h. The transport (p64h_rpmi_shmem.c) does not change.
  */
 
+#include <sbi/sbi_console.h>
 #include <sbi/sbi_error.h>
 #include <sbi/sbi_string.h>
 #include <sbi_utils/p64h-rpmi/p64h_rpmi.h>
@@ -21,16 +22,31 @@
 static u8 p64h_rpmi_sys_info[P64H_SYS_INFO_SIZE];
 static struct p64h_sys_fw_version p64h_rpmi_fw_version;
 static bool p64h_rpmi_fw_version_valid;
+/* GET_INFO was sent, and its result: a dead SysC costs one wait */
+static bool p64h_rpmi_fw_version_attempted;
+static int p64h_rpmi_fw_version_rc;
 
 int p64h_rpmi_sysc_version_init(void)
 {
 	int rc;
 
+	if (p64h_rpmi_fw_version_attempted)
+		return p64h_rpmi_fw_version_rc;
+
 	rc = p64h_rpmi_request(P64H_RPMI_SRVGRP_SYSTEM, P64H_SYS_GET_INFO,
 			       0, 0, 0, NULL, 0, p64h_rpmi_sys_info,
 			       sizeof(p64h_rpmi_sys_info));
-	if (rc)
+	/* Not sent if the channel is not open: it can be tried again */
+	if (rc == SBI_ENODEV)
 		return rc;
+
+	p64h_rpmi_fw_version_attempted = true;
+	p64h_rpmi_fw_version_rc = rc;
+	if (rc) {
+		sbi_printf("%s: SysC GET_INFO failed (error %d)\n",
+			   __func__, rc);
+		return rc;
+	}
 
 	sbi_memcpy(&p64h_rpmi_fw_version,
 		   p64h_rpmi_sys_info + P64H_SYS_INFO_FW_VERSION,

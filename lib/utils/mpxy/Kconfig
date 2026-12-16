@@ -40,4 +40,14 @@ config FDT_MPXY_RPMI_MM
 
 endif
 
+config FDT_MPXY_P64H_RPMI_MDIO
+	bool "MPXY driver for PIC64-HPSC RPMI MDIO service group"
+	depends on FDT_MPXY && P64H_RPMI
+	default n
+	help
+	  MPXY channel giving S-mode software access to the MDIO buses
+	  owned by the PIC64-HPSC System Controller, through its RPMI MDIO
+	  service group. Requests are sent with the p64h RPMI client
+	  over the OpenSBI M-mode RPMI channel.
+
 endmenu

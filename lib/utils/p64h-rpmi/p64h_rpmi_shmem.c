@@ -19,6 +19,11 @@
  * This file is only the transport. OpenSBI needs only a few SysC services:
  * they are in p64h_rpmi_services.c, written on top of p64h_rpmi_request(),
  * instead of using the Microchip SysC RPMI library.
+ *
+ * A request can also be posted (p64h_rpmi_post()) and its response polled
+ * later (p64h_rpmi_poll()), so that a caller does not wait in M-mode for
+ * the SysC. The lock is held only within one call. The post state is
+ * owned by its single caller, which serializes its calls.
  */
 
 #include <libfdt.h>
@@ -81,13 +86,15 @@
 #define RESP_P64H_RC			(MSG_HDR_SIZE + 4)
 #define RESP_META_SIZE			8
 
-/* SysC transfer errors (rpmi_rc): the request is sent again */
-#define RPMI_ERR_TIMEOUT_DATA_DROPPED	-65533
-#define RPMI_ERR_CHECKSUM_MISMATCH	-65535
+/* SysC transfer errors (p64h_rpmi_xfer_error()): the request is sent again */
 #define RPMI_XFER_RETRIES		50
 
-#define RPMI_TIMEOUT_MS			10000
 #define RPMI_POLL_US			100
+
+/* p64h_rpmi_recv_one() results */
+#define RECV_EMPTY			0
+#define RECV_DROPPED			1
+#define RECV_MATCH			2
 
 struct p64h_rpmi_queue {
 	void *base;
@@ -242,11 +249,12 @@ static int p64h_rpmi_send(u16 grp, u8 svc, const u32 ids[3],
 }
 
 /*
- * Wait for the response of the request in flight. Acknowledgments of
- * older requests (for example after a timeout) are dropped.
+ * Dequeue one acknowledgment, if any: RECV_MATCH if it is the response of
+ * the request {grp, svc, token}, RECV_DROPPED if it is the acknowledgment
+ * of another (older) request, RECV_EMPTY if the queue is empty.
  */
-static int p64h_rpmi_recv(u16 grp, u8 svc, s32 *rpmi_rc, u32 *p64h_rc,
-			  void *data, u32 data_len, u64 timeout)
+static int p64h_rpmi_recv_one(u16 grp, u8 svc, u16 req_token, s32 *rpmi_rc,
+			      u32 *p64h_rc, void *data, u32 data_len)
 {
 	struct p64h_rpmi_queue *q = &p64h_rpmi.p2a_ack;
 	u32 head, tail, len;
@@ -254,61 +262,90 @@ static int p64h_rpmi_recv(u16 grp, u8 svc, s32 *rpmi_rc, u32 *p64h_rc,
 	void *slot;
 	bool match;
 
+	head = queue_head(q);
+	tail = queue_tail(q);
+	if (tail >= q->data_slots || head >= q->data_slots)
+		return SBI_EIO;
+	if (head == tail)
+		return RECV_EMPTY;
+
+	/* Read the message only after the tail */
+	smp_rmb();
+	slot = slot_addr(q, head);
+	len = readw(slot + MSG_DATALEN);
+	token = readw(slot + MSG_TOKEN);
+	*rpmi_rc = (s32)readl(slot + RESP_RPMI_RC);
+	*p64h_rc = readl(slot + RESP_P64H_RC);
+
+	match = (readb(slot + MSG_FLAGS) & MSG_FLAGS_TYPE_MASK) ==
+		MSG_TYPE_ACK && len >= RESP_META_SIZE;
+	if (match && p64h_rpmi_xfer_error(*rpmi_rc)) {
+		/*
+		 * Transfer error: the group and service may be wrong. The
+		 * SysC sends token 0 when the header of the request was
+		 * corrupt (UART transport only), otherwise the token of the
+		 * request.
+		 */
+		match = !token || token == req_token;
+	} else {
+		match = match &&
+			readw(slot + MSG_SERVICEGROUP_ID) == grp &&
+			readb(slot + MSG_SERVICE_ID) == svc &&
+			(!token || token == req_token);
+		if (match && !*rpmi_rc && !*p64h_rc) {
+			if (len != RESP_META_SIZE + data_len)
+				*rpmi_rc = -1;
+			else if (data_len)
+				sbi_memcpy(data, slot + MSG_HDR_SIZE +
+					   RESP_META_SIZE, data_len);
+		}
+	}
+
+	/* Release the slot */
+	smp_mb();
+	writel((head + 1) % q->data_slots, q->base);
+
+	return match ? RECV_MATCH : RECV_DROPPED;
+}
+
+/*
+ * Wait for the response of the request in flight. Acknowledgments of
+ * older requests (for example after a timeout, or of an outstanding post)
+ * are dropped.
+ */
+static int p64h_rpmi_recv(u16 grp, u8 svc, s32 *rpmi_rc, u32 *p64h_rc,
+			  void *data, u32 data_len, u64 timeout)
+{
+	int rc;
+
 	for (;;) {
-		head = queue_head(q);
-		tail = queue_tail(q);
-		if (tail >= q->data_slots || head >= q->data_slots)
-			return SBI_EIO;
-		if (head == tail) {
+		rc = p64h_rpmi_recv_one(grp, svc, p64h_rpmi.token, rpmi_rc,
+					p64h_rc, data, data_len);
+		if (rc < 0)
+			return rc;
+		if (rc == RECV_MATCH)
+			return 0;
+		if (rc == RECV_EMPTY) {
 			if (sbi_timer_value() > timeout)
 				return SBI_ETIMEDOUT;
 			sbi_timer_udelay(RPMI_POLL_US);
-			continue;
 		}
-
-		/* Read the message only after the tail */
-		smp_rmb();
-		slot = slot_addr(q, head);
-		len = readw(slot + MSG_DATALEN);
-		token = readw(slot + MSG_TOKEN);
-		*rpmi_rc = (s32)readl(slot + RESP_RPMI_RC);
-		*p64h_rc = readl(slot + RESP_P64H_RC);
-
-		match = (readb(slot + MSG_FLAGS) & MSG_FLAGS_TYPE_MASK) ==
-			MSG_TYPE_ACK && len >= RESP_META_SIZE;
-		if (match && *rpmi_rc >= RPMI_ERR_CHECKSUM_MISMATCH &&
-		    *rpmi_rc <= RPMI_ERR_TIMEOUT_DATA_DROPPED) {
-			/* Transfer error: the header may be wrong */
-		} else {
-			match = match &&
-				readw(slot + MSG_SERVICEGROUP_ID) == grp &&
-				readb(slot + MSG_SERVICE_ID) == svc &&
-				(!token || token == p64h_rpmi.token);
-			if (match && !*rpmi_rc && !*p64h_rc) {
-				if (len != RESP_META_SIZE + data_len)
-					*rpmi_rc = -1;
-				else if (data_len)
-					sbi_memcpy(data, slot + MSG_HDR_SIZE +
-						   RESP_META_SIZE, data_len);
-			}
-		}
-
-		/* Release the slot */
-		smp_mb();
-		writel((head + 1) % q->data_slots, q->base);
-
-		if (match)
-			return 0;
 	}
 }
 
-int p64h_rpmi_request(u16 grp, u8 svc, u32 id0, u32 id1, u32 id2,
-		      const void *req, u32 req_len, void *resp, u32 resp_len)
+/* Next request token, under the lock. Token 0 is reserved. */
+static void p64h_rpmi_next_token(void)
+{
+	if (!++p64h_rpmi.token)
+		p64h_rpmi.token = 1;
+}
+
+int p64h_rpmi_request_rc(u16 grp, u8 svc, u32 id0, u32 id1, u32 id2,
+			 const void *req, u32 req_len, void *resp, u32 resp_len,
+			 s32 *rpmi_rc, u32 *p64h_rc)
 {
 	u32 ids[3] = { id0, id1, id2 };
 	struct p64h_rpmi_queue *q = &p64h_rpmi.a2p_req;
-	u32 p64h_rc = 0;
-	s32 rpmi_rc = 0;
 	u64 timeout;
 	int rc, try;
 
@@ -318,37 +355,127 @@ int p64h_rpmi_request(u16 grp, u8 svc, u32 id0, u32 id1, u32 id2,
 	    MSG_HDR_SIZE + RESP_META_SIZE + resp_len > q->slot_size)
 		return SBI_EINVAL;
 
+	*rpmi_rc = 0;
+	*p64h_rc = 0;
+
 	spin_lock(&p64h_rpmi_lock);
 
-	/* Token 0 is reserved */
-	if (!++p64h_rpmi.token)
-		p64h_rpmi.token = 1;
+	p64h_rpmi_next_token();
 
+	/* One deadline for the whole request, retries included */
+	timeout = sbi_timer_value_after_msecs(P64H_RPMI_TIMEOUT_MS);
 	for (try = 0; try <= RPMI_XFER_RETRIES; try++) {
-		timeout = sbi_timer_value_after_msecs(RPMI_TIMEOUT_MS);
 		rc = p64h_rpmi_send(grp, svc, ids, req, req_len, timeout);
 		if (rc)
 			break;
 
-		timeout = sbi_timer_value_after_msecs(RPMI_TIMEOUT_MS);
-		rc = p64h_rpmi_recv(grp, svc, &rpmi_rc, &p64h_rc, resp,
+		rc = p64h_rpmi_recv(grp, svc, rpmi_rc, p64h_rc, resp,
 				    resp_len, timeout);
 		if (rc)
 			break;
 
-		if (rpmi_rc < RPMI_ERR_CHECKSUM_MISMATCH ||
-		    rpmi_rc > RPMI_ERR_TIMEOUT_DATA_DROPPED)
+		if (!p64h_rpmi_xfer_error(*rpmi_rc))
 			break;
 	}
 
 	spin_unlock(&p64h_rpmi_lock);
 
+	return rc;
+}
+
+int p64h_rpmi_request(u16 grp, u8 svc, u32 id0, u32 id1, u32 id2,
+		      const void *req, u32 req_len, void *resp, u32 resp_len)
+{
+	u32 p64h_rc;
+	s32 rpmi_rc;
+	int rc;
+
+	rc = p64h_rpmi_request_rc(grp, svc, id0, id1, id2, req, req_len,
+				  resp, resp_len, &rpmi_rc, &p64h_rc);
 	if (rc)
 		return rc;
 	if (rpmi_rc || p64h_rc)
 		return SBI_EFAIL;
 
 	return 0;
+}
+
+int p64h_rpmi_post(u16 grp, u8 svc, u32 id0, u32 id1, u32 id2,
+		   const void *req, u32 req_len, struct p64h_rpmi_post *post)
+{
+	u32 ids[3] = { id0, id1, id2 };
+	struct p64h_rpmi_queue *q = &p64h_rpmi.a2p_req;
+	int rc;
+
+	post->active = false;
+	if (!p64h_rpmi.ready)
+		return SBI_ENODEV;
+	if (MSG_HDR_SIZE + REQ_META_SIZE + req_len > q->slot_size)
+		return SBI_EINVAL;
+
+	spin_lock(&p64h_rpmi_lock);
+
+	p64h_rpmi_next_token();
+
+	/* One attempt: a timeout in the past does not wait for a free slot */
+	rc = p64h_rpmi_send(grp, svc, ids, req, req_len, 0);
+	if (rc == SBI_ETIMEDOUT)
+		rc = SBI_ENOSPC;
+	if (!rc) {
+		post->deadline =
+			sbi_timer_value_after_msecs(P64H_RPMI_POST_TIMEOUT_MS);
+		post->grp = grp;
+		post->token = p64h_rpmi.token;
+		post->svc = svc;
+		post->active = true;
+	}
+
+	spin_unlock(&p64h_rpmi_lock);
+
+	return rc;
+}
+
+int p64h_rpmi_poll(struct p64h_rpmi_post *post, void *resp, u32 resp_len,
+		   s32 *rpmi_rc, u32 *p64h_rc)
+{
+	struct p64h_rpmi_queue *q = &p64h_rpmi.p2a_ack;
+	int rc = RECV_EMPTY;
+	u32 i;
+
+	if (!post->active)
+		return SBI_EINVALID_STATE;
+	if (!p64h_rpmi.ready)
+		return SBI_ENODEV;
+	if (MSG_HDR_SIZE + RESP_META_SIZE + resp_len > q->slot_size)
+		return SBI_EINVAL;
+
+	*rpmi_rc = 0;
+	*p64h_rc = 0;
+
+	spin_lock(&p64h_rpmi_lock);
+
+	/* Drain the acknowledgments already queued, at most one queue */
+	for (i = 0; i < q->data_slots; i++) {
+		rc = p64h_rpmi_recv_one(post->grp, post->svc, post->token,
+					rpmi_rc, p64h_rc, resp, resp_len);
+		if (rc != RECV_DROPPED)
+			break;
+	}
+
+	spin_unlock(&p64h_rpmi_lock);
+
+	if (rc == RECV_MATCH) {
+		rc = 0;
+	} else if (rc >= 0) {
+		*rpmi_rc = 0;
+		*p64h_rc = 0;
+		if (sbi_timer_value() <= post->deadline)
+			return P64H_RPMI_PENDING;
+		rc = SBI_ETIMEDOUT;
+	}
+	post->active = false;
+
+	return rc;
 }
 
 int p64h_rpmi_init(const void *fdt)
